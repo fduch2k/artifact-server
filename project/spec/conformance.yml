@@ -479,6 +479,20 @@ requirements:
     depends_on: [ART-112, ART-114]
     evidence: []
 
+  - id: ART-117
+    kind: behavior
+    behavior: The action history of an artifact names who did each action, and who issued the credential when that is somebody else, by the same attribution as owners and publishers, and Review's Activity shows those names.
+    owner: artifact-core
+    source: {file: decisions/0140-principal-attribution.md, anchor: decision}
+    acceptance:
+      behavior: {id: ART-117-B, description: "A member and a service key publish, restore, and change access; Activity names the member with the email on hover and labels the service key for each action."}
+      failure: {id: ART-117-F, description: "After the member is deactivated the same actions read Former member with no name or email, the list shows no raw account id, and only two accounts with one name are told apart by the end of the id."}
+    deployments: *all
+    status: implementing
+    proof_gap: ART-117-B and ART-117-F drive the production Review build over a real local server and SQLite in headless Chromium. Firefox, WebKit, and deployment-specific evidence are not recorded.
+    depends_on: [ART-112, AUD-001]
+    evidence: []
+
   - id: ART-012
     kind: behavior
     behavior: Each artifact has an Annotate or Interact default Review mode, initialized to Annotate for legacy artifacts and mutable without changing any immutable version or file bytes.

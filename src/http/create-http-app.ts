@@ -1984,20 +1984,26 @@ export function createHttpApp(
 
   app.get("/api/v1/artifacts/:artifactId/actions", async (context) => {
     const query = pageQuerySchema.parse(context.req.query());
-    const page = await runHttpApplicationEffect(
+    const listed = await runHttpApplicationEffect(
       context,
       dependencies,
-      ArtifactManagementService.use((management) =>
-        management.listArtifactActions({
+      Effect.gen(function*() {
+        const management = yield* ArtifactManagementService;
+        const page = yield* management.listArtifactActions({
           artifactId: context.req.param("artifactId"),
           cursor: decodePageCursor(query.cursor),
           limit: query.limit,
           principal: context.get("principal"),
           projectId: requestedProjectId(context),
-        })
-      ),
+        });
+        const attributions = yield* attributeReadPrincipals(
+          context.get("principal"),
+          page.items.flatMap((action) => [action.principalId, action.authorizedByPrincipalId]),
+        );
+        return {attributions, page};
+      }),
     );
-    return context.json(artifactActionPageResponse(page));
+    return context.json(artifactActionPageResponse(listed.page, listed.attributions));
   });
 
   app.get(
@@ -3998,9 +4004,18 @@ function updateCommentThreadCommand(
   return command;
 }
 
-function artifactActionPageResponse(page: ArtifactActionPage) {
+function artifactActionPageResponse(
+  page: ArtifactActionPage,
+  attributions: ReadonlyMap<string, PrincipalAttribution>,
+) {
   return {
-    actions: page.items,
+    actions: page.items.map((action) => ({
+      ...action,
+      actor: attributions.get(action.principalId) ?? null,
+      authorizer: action.authorizedByPrincipalId === null
+        ? null
+        : attributions.get(action.authorizedByPrincipalId) ?? null,
+    })),
     nextCursor: encodePageCursor(page.nextCursor),
   };
 }

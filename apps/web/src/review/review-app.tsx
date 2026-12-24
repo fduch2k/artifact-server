@@ -1929,7 +1929,6 @@ function ArtifactReview({
                   ) : (
                     <ActivityInspector
                       artifactId={details.artifact.id}
-                      comments={comments}
                       key={details.artifact.id}
                       principal={session.principal}
                       projectId={details.artifact.projectId}

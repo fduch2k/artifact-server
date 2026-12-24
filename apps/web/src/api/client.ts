@@ -414,7 +414,11 @@ export interface ArtifactAction {
     | "publish"
     | "relink"
     | "restore";
+  /** Who did it, named by the server for this reader. */
+  readonly actor: PrincipalAttribution | null;
   readonly artifactId: string;
+  /** Who issued the credential that did it, when that is somebody else. */
+  readonly authorizer: PrincipalAttribution | null;
   readonly authorizedByPrincipalId: string | null;
   readonly createdAt: string;
   readonly id: string;
@@ -536,7 +540,9 @@ const actionSchema: z.ZodType<ArtifactAction> = z.object({
     "relink",
     "restore",
   ]),
+  actor: principalAttributionSchema.nullable(),
   artifactId: z.string(),
+  authorizer: principalAttributionSchema.nullable(),
   authorizedByPrincipalId: z.string().nullable(),
   createdAt: z.string(),
   id: z.string(),

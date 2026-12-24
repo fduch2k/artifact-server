@@ -6,7 +6,7 @@ import {useCallback, useEffect, useState} from "react";
 import {api, type ArtifactAction, type Session, type Version} from "@/api/client";
 import {actionLabel, formatTimestamp} from "@/lib/presentation";
 import {InspectorSection} from "./inspector-section.tsx";
-import type {ReviewCommentSession} from "./use-review-comments.ts";
+import {principalName, principalTitle} from "./review-owner.tsx";
 
 export interface VersionListItem {
   readonly version: Version;
@@ -77,25 +77,14 @@ export function ActivityInspector({
   artifactId,
   projectId,
   principal,
-  comments,
   versions,
 }: {
   readonly artifactId: string;
   readonly projectId: string;
   readonly principal: Session["principal"];
-  readonly comments: ReviewCommentSession;
   readonly versions: readonly VersionListItem[];
 }) {
   const byId = new Map(versions.map(({version}) => [version.id, version.number]));
-  // The activity API supplies IDs, not biographies. Only name authors this
-  // reviewer already knows from the signed-in account or visible discussion.
-  const names = new Map<string, string>();
-  for (const thread of comments.threads) names.set(thread.author.principalId, thread.author.displayName);
-  for (const replies of comments.repliesByThread.values()) {
-    for (const reply of replies) names.set(reply.author.principalId, reply.author.displayName);
-  }
-  names.set("local-api-token", "Local API token");
-  names.set(principal.id, "You");
   const [actions, setActions] = useState<readonly ArtifactAction[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -117,6 +106,7 @@ export function ActivityInspector({
     void load(null);
   }, [load]);
 
+  const actors = actorNames(actions, principal);
   return (
     <div className="as-inspector-stack">
       <InspectorSection count={actions.length} title="Artifact activity">
@@ -125,10 +115,6 @@ export function ActivityInspector({
         <ol className="as-activity-list">
           {actions.map((action) => {
             const number = byId.get(action.versionId);
-            const id = action.principalId;
-            const name = names.get(id);
-            const actor = id === principal.id || id === "local-api-token"
-              ? name : `${name ?? "Account"} · …${id.slice(-8)}`;
             return (
               <li key={action.id}>
                 <details>
@@ -136,7 +122,9 @@ export function ActivityInspector({
                     <strong>{actionLabel(action.action)}</strong>
                     <span>{number === undefined ? "Version details" : `v${number}`}</span>
                     <span className="as-activity-byline">
-                      {actor}
+                      <span title={action.actor === null ? action.principalId : principalTitle(action.actor)}>
+                        {actors.get(action.principalId)}
+                      </span>
                       <time dateTime={action.createdAt}>{formatTimestamp(action.createdAt)}</time>
                     </span>
                   </summary>
@@ -145,7 +133,11 @@ export function ActivityInspector({
                     {action.authorizedByPrincipalId === null ? null : (
                       <>
                         <dt>Authorized by</dt>
-                        <dd>{action.authorizedByPrincipalId}</dd>
+                        <dd title={action.authorizedByPrincipalId}>
+                          {action.authorizer === null
+                            ? action.authorizedByPrincipalId
+                            : principalName(action.authorizer, principal)}
+                        </dd>
                       </>
                     )}
                     <dt>Version ID</dt><dd>{action.versionId}</dd>
@@ -168,6 +160,26 @@ export function ActivityInspector({
       </InspectorSection>
     </div>
   );
+}
+
+/**
+ * The name to show for each account in a list of actions. Two service keys can
+ * carry one name; only then does the end of the account id tell them apart.
+ */
+function actorNames(
+  actions: readonly ArtifactAction[],
+  viewer: Session["principal"],
+): ReadonlyMap<string, string> {
+  const names = new Map(actions.map(({actor, principalId}) => [
+    principalId,
+    actor === null ? "Unknown principal" : principalName(actor, viewer),
+  ]));
+  const uses = new Map<string, number>();
+  for (const name of names.values()) uses.set(name, (uses.get(name) ?? 0) + 1);
+  return new Map([...names].map(([id, name]) => [
+    id,
+    uses.get(name) === 1 ? name : `${name} · …${id.slice(-8)}`,
+  ]));
 }
 
 function MakeCurrentControl({

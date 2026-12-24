@@ -1,3 +1,12 @@
+declare global {
+  interface Window {
+    /** Defined by @plannotator/ui: passes on a link a person is clicking. */
+    readonly "__plannotatorLinkGuard"?: {
+      readonly follow: (kind: "link", message: {readonly href: string}) => boolean;
+    };
+  }
+}
+
 /**
  * Run inside the artifact's srcdoc sandbox. Its injected content-domain base
  * is needed for resources, but it would also resolve fragment-only links
@@ -24,14 +33,9 @@
  * This function is serialized into an inline script and must be self-contained.
  */
 export function installPageLinks(): void {
-  /** The only way out of this frame for a link; @plannotator/ui defines it. */
-  interface LinkGuard {
-    follow: (kind: "link", message: {readonly href: string}) => boolean;
-  }
-  // SAFETY: the viewer defines this frozen, non-configurable property in the
-  // document's first script, before any page script could; it is absent only
-  // when the viewer has no guard, and then links stay where they are.
-  const guard = Reflect.get(window, "__plannotatorLinkGuard") as LinkGuard | undefined;
+  // The only way out of this frame for a link. The viewer defines it in the
+  // document's first script; without it such links stay where they are.
+  const {"__plannotatorLinkGuard": guard} = window;
   /** Clicks taken here, each with what its link asks for. */
   const taken = new WeakMap<Event, string>();
 
