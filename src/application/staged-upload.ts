@@ -33,6 +33,8 @@ import type {
 } from "../core/ports.js";
 import { uploadGrantDigestsEqual } from "../core/upload-grant.js";
 import type { DeclaredManifestFile } from "../manifest/create-manifest.js";
+import {makeProjectSelection} from "./artifact-project.js";
+import {ArtifactVisibilityService} from "./artifact-visibility.js";
 import {
   type PublicationFileSource,
   type PublishArtifactFailure,
@@ -224,7 +226,7 @@ export class StagedUploadService extends Context.Service<
   ): Layer.Layer<
     StagedUploadService,
     never,
-    PublishArtifactService | AuthorizationService
+    PublishArtifactService | ArtifactVisibilityService | AuthorizationService
       | ProjectManagementService
   > =>
     Layer.effect(
@@ -238,6 +240,7 @@ export class StagedUploadService extends Context.Service<
           publish,
           authorization,
           projects,
+          yield* ArtifactVisibilityService,
         );
       }),
     );
@@ -248,7 +251,9 @@ function makeStagedUploadService(
   publish: PublishArtifactService["Service"],
   authorization: AuthorizationOperations,
   projects: ProjectManagementService["Service"],
+  visibility: ArtifactVisibilityService["Service"],
 ): StagedUploadOperations {
+  const selectProject = makeProjectSelection(projects, visibility);
   const requiredUpload = Effect.fn("StagedUploadService.requiredUpload")(
     function*(projectId: string, uploadId: string, principalId: string) {
       const upload = yield* dependencies.uploads.findStagedUpload(
@@ -265,16 +270,24 @@ function makeStagedUploadService(
     },
   );
 
+  const requireOpenProject = Effect.fn("StagedUploadService.requireOpenProject")(
+    function*({principal, projectId}: {
+      readonly principal: Principal;
+      readonly projectId?: string | null;
+    }) {
+      return projectId === undefined || projectId === null
+        ? yield* projects.resolveOmittedProject(principal)
+        : yield* projects.resolveActiveProject({principal, projectId});
+    },
+  );
+
   const create = Effect.fn("StagedUploadService.create")(
     function*(
     command: CreateStagedUploadCommand,
     grantDigest: string | null,
   ): Effect.fn.Return<StagedUpload, StagedUploadFailure> {
       yield* authorization.requirePublicationPreparation(command.principal);
-      const project = yield* projects.resolveActiveProject({
-        principal: command.principal,
-        projectId: command.projectId ?? null,
-      });
+      const project = yield* requireOpenProject(command);
       const manifest = yield* parseManifest({
         entryPath: command.entryPath,
         files: command.files,
@@ -363,10 +376,7 @@ function makeStagedUploadService(
     command: UploadStagedFileCommand,
   ): Effect.fn.Return<StagedUpload, StagedUploadFailure> {
       yield* authorization.requirePublicationPreparation(command.principal);
-      const project = yield* projects.resolveActiveProject({
-        principal: command.principal,
-        projectId: command.projectId ?? null,
-      });
+      const project = yield* requireOpenProject(command);
       const upload = yield* requiredUpload(
         project.id,
         command.uploadId,
@@ -471,15 +481,10 @@ function makeStagedUploadService(
       // An explicit project can be archived after a successful commit. Let the
       // repository replay that exact idempotent result; it still rejects every
       // genuinely new publication into the archived project.
-      const project = command.projectId === undefined || command.projectId === null
-        ? yield* projects.resolveActiveProject({
-          principal: command.principal,
-          projectId: null,
-        })
-        : yield* projects.getProject({
-          principal: command.principal,
-          projectId: command.projectId,
-        });
+      const project = yield* selectProject.toRead(
+        command.principal,
+        command.projectId ?? null,
+      );
       const upload = yield* requiredUpload(
         project.id,
         command.uploadId,
@@ -529,7 +534,13 @@ function makeStagedUploadService(
             idempotencyKey: command.idempotencyKey,
             manifest: upload.manifest,
             principal: command.principal,
-            projectId: project.id,
+            // An upload that named no project waits in the default one; the
+            // version still goes to the project its artifact is in.
+            projectId: (yield* selectProject.ofArtifact({
+              artifactId: command.target.artifactId,
+              principal: command.principal,
+              projectId: command.projectId ?? null,
+            })).id,
             source,
             }));
       }

@@ -360,6 +360,7 @@ describe("upload grants: HTTP and MCP", () => {
 
   const createPlan = async (
     files: readonly {readonly bytes: Uint8Array; readonly path: string}[],
+    projectId: string | null = null,
   ) => {
     const result = await callTool(server, mcpOnlyToken, "artifact_create_upload", {
       entryPath: files[0]?.path ?? "index.html",
@@ -369,6 +370,7 @@ describe("upload grants: HTTP and MCP", () => {
         sha256: createHash("sha256").update(bytes).digest("hex"),
         size: bytes.byteLength,
       })),
+      projectId,
     });
     expect(result.isError).not.toBe(true);
     return uploadPlanSchema.parse(result.structuredContent);
@@ -476,7 +478,15 @@ describe("upload grants: HTTP and MCP", () => {
 
     // An archived project refuses grant uploads exactly as it refuses API-key
     // uploads: before any byte is read, so even undeclared bytes get 409.
-    const granted = await createPlan([{bytes, path: "index.html"}]);
+    // The default project cannot be archived, so this uses another one.
+    const createdProject = await fetch(`${server.baseUrl}/api/v1/projects`, {
+      body: JSON.stringify({name: "Archived later"}),
+      headers: apiHeaders(installation, "upload-grant-create-project"),
+      method: "POST",
+    });
+    const archivedProjectId = z.object({project: z.object({id: z.string()})})
+      .parse(await createdProject.json()).project.id;
+    const granted = await createPlan([{bytes, path: "index.html"}], archivedProjectId);
     const grantedFile = granted.files[0];
     const keyed = restUploadPlanSchema.parse(await (await fetch(
       `${server.baseUrl}/api/v1/uploads`,

@@ -112,6 +112,8 @@ import {
   type ArtifactState,
   type ArtifactVersion,
   commentThreadStates,
+  defaultProjectId,
+  type ProjectRecord,
   type CommentThreadPage,
   type CommentThreadRecord,
   type CommentThreadState,
@@ -163,7 +165,11 @@ import {
   versionBrowserUrl,
   versionFileBrowserUrl,
 } from "./artifact-http-links.js";
-import {artifactServerFailureResponse} from "./artifact-http-failure.js";
+import {
+  artifactMoveResponse,
+  artifactServerFailureResponse,
+  maximumMovedArtifacts,
+} from "./artifact-http-failure.js";
 import {attachmentContentDisposition} from "./content-disposition.js";
 import {observeHttpRequest} from "../observability/application-observability.js";
 import {
@@ -274,6 +280,11 @@ const changeTagsSchema = z.object({
   expectedCurrentVersionId: z.string().min(1).max(200),
   tags: artifactTagsSchema,
 });
+const setArchivedSchema = z.object({archived: z.boolean()}).strict();
+const moveArtifactsSchema = z.object({
+  artifactIds: z.array(z.string().min(1).max(200)).min(1).max(maximumMovedArtifacts),
+  projectId: z.string().min(1).max(200),
+}).strict();
 const changeReviewModeSchema = z.object({
   expectedCurrentVersionId: z.string().min(1).max(200),
   reviewMode: z.enum(["annotate", "interact"]),
@@ -405,6 +416,7 @@ const pageQuerySchema = z.object({
   search: z.string().max(200).optional(),
 });
 const artifactPageQuerySchema = pageQuerySchema.extend({
+  archived: z.enum(["exclude", "include"]).default("exclude"),
   comments: z.enum(["all", "with", "without"]).default("all"),
   sort: z.enum(["comments", "newest"]).default("newest"),
   tags: z.array(z.string().max(200)).max(20).default([]),
@@ -1667,7 +1679,7 @@ export function createHttpApp(
         management.listProjects(context.get("principal"))
       ),
     );
-    return context.json({projects});
+    return context.json({projects: projects.map(projectResponse)});
   });
 
   app.post("/api/v1/projects", boundedJsonBody, async (context) => {
@@ -1682,7 +1694,7 @@ export function createHttpApp(
         })
       ),
     );
-    return context.json({project}, 201);
+    return context.json({project: projectResponse(project)}, 201);
   });
 
   app.get("/api/v1/projects/:projectId", async (context) => {
@@ -1696,7 +1708,7 @@ export function createHttpApp(
         })
       ),
     );
-    return context.json({project});
+    return context.json({project: projectResponse(project)});
   });
 
   app.patch(
@@ -1715,7 +1727,7 @@ export function createHttpApp(
           })
         ),
       );
-      return context.json({project});
+      return context.json({project: projectResponse(project)});
     },
   );
 
@@ -1730,7 +1742,7 @@ export function createHttpApp(
         })
       ),
     );
-    return context.json({project});
+    return context.json({project: projectResponse(project)});
   });
 
   app.post("/api/v1/projects/:projectId/unarchive", async (context) => {
@@ -1744,7 +1756,7 @@ export function createHttpApp(
         })
       ),
     );
-    return context.json({project});
+    return context.json({project: projectResponse(project)});
   });
 
   app.get("/api/v1/projects/:projectId/git-history", async (context) => {
@@ -1843,6 +1855,7 @@ export function createHttpApp(
       Effect.gen(function*() {
         const management = yield* ArtifactManagementService;
         const page = yield* management.listArtifacts({
+          archived: query.archived,
           comments: query.comments,
           cursor: decodePageCursor(query.cursor),
           limit: query.limit,
@@ -2422,6 +2435,45 @@ export function createHttpApp(
     },
   );
 
+  app.patch(
+    "/api/v1/artifacts/:artifactId/archived",
+    boundedJsonBody,
+    async (context) => {
+      const {archived} = setArchivedSchema.parse(await context.req.json());
+      const artifact = await runHttpApplicationEffect(
+        context,
+        dependencies,
+        ArtifactManagementService.use((management) =>
+          management.setArchived({
+            archived,
+            artifactId: context.req.param("artifactId"),
+            idempotencyKey: requiredIdempotencyKey(context.req.header("idempotency-key")),
+            principal: context.get("principal"),
+            projectId: requestedProjectId(context),
+          })
+        ),
+      );
+      return context.json({artifact});
+    },
+  );
+
+  app.post("/api/v1/artifacts/move", boundedJsonBody, async (context) => {
+    const body = moveArtifactsSchema.parse(await context.req.json());
+    const results = await runHttpApplicationEffect(
+      context,
+      dependencies,
+      ArtifactManagementService.use((management) =>
+        management.moveArtifacts({
+          artifactIds: [...new Set(body.artifactIds)],
+          idempotencyKey: requiredIdempotencyKey(context.req.header("idempotency-key")),
+          principal: context.get("principal"),
+          targetProjectId: body.projectId,
+        })
+      ),
+    );
+    return context.json({results: artifactMoveResponse(results)});
+  });
+
   app.get("/api/v1/artifacts/:artifactId/grants", async (context) => {
     const grants = await runHttpApplicationEffect(
       context,
@@ -2608,9 +2660,14 @@ export function createHttpApp(
     );
     const requestUrl = responseApplicationUrl(context, dependencies);
     const projectQuery = `?projectId=${encodeURIComponent(upload.projectId)}`;
+    // A plan made without a project commits without one, so a new version
+    // still reaches an artifact that lives in another project.
+    const commitQuery = body.projectId === undefined || body.projectId === null
+      ? ""
+      : projectQuery;
     return context.json({
       commitUrl: new URL(
-        `/api/v1/uploads/${upload.id}/commit${projectQuery}`,
+        `/api/v1/uploads/${upload.id}/commit${commitQuery}`,
         requestUrl,
       ).toString(),
       expiresAt: upload.expiresAt,
@@ -4002,6 +4059,11 @@ function updateCommentThreadCommand(
   if (changes.body !== undefined) command.body = changes.body;
   if (changes.state !== undefined) command.state = changes.state;
   return command;
+}
+
+/** A project as clients see it; the default one receives work that names none. */
+function projectResponse(project: ProjectRecord) {
+  return {...project, isDefault: project.id === defaultProjectId};
 }
 
 function artifactActionPageResponse(

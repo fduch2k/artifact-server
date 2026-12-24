@@ -1,4 +1,11 @@
 import {z} from "zod";
+import {
+  activeDispatchStatesSql,
+  artifactKeyedTables,
+  artifactProjectTables,
+  coveredByGitHistory,
+  heldByAgent,
+} from "../../../src/storage/artifact-move.js";
 
 import type {
   ListPublicLinks,
@@ -129,7 +136,9 @@ import type {
   RegisterAgent,
   RenameProject,
   RestoreArtifactVersion,
+  MoveArtifact,
   RevokeArtifactAccess,
+  SetArtifactArchived,
   SetProjectArchive,
   StagedUploadRepository,
   UpdateCommentReply,
@@ -174,6 +183,7 @@ const uploadStatusSchema = z.enum([
   uploadStatuses.open,
 ]);
 const actionSchema = z.enum([
+  artifactActionKinds.archive,
   artifactActionKinds.changeAccess,
   artifactActionKinds.changeReviewMode,
   artifactActionKinds.changeTags,
@@ -184,8 +194,10 @@ const actionSchema = z.enum([
   artifactActionKinds.commentResolve,
   artifactActionKinds.commentUpdate,
   artifactActionKinds.delete,
+  artifactActionKinds.move,
   artifactActionKinds.publish,
   artifactActionKinds.restore,
+  artifactActionKinds.unarchive,
 ]);
 const stagedUploadGrantRowSchema = z.object({
   grantDigest: z.string().nullable(),
@@ -301,6 +313,7 @@ const gitHistoryMappingRowSchema = z.object({
   versionId: z.string(),
 });
 const artifactRowSchema = z.object({
+  archivedAt: z.string().nullable(),
   reviewMode: reviewModeSchema,
   accessSetting: accessSettingSchema,
   createdAt: z.string(),
@@ -312,6 +325,7 @@ const artifactRowSchema = z.object({
   projectId: z.string(),
 });
 const catalogEntryRowSchema = z.object({
+  archivedAt: z.string().nullable(),
   accessSetting: z.enum(["account_required", "public_link", "restricted"]),
   commentCount: z.coerce.number().int().nonnegative(),
   createdAt: z.string(),
@@ -320,7 +334,11 @@ const catalogEntryRowSchema = z.object({
   ownerPrincipalId: z.string().nullable(),
   tagsJson: z.string().transform((tags) => z.array(z.string()).parse(JSON.parse(tags))),
   updatedAt: z.string(),
-}).transform(({tagsJson, ...entry}) => ({...entry, tags: tagsJson}));
+}).transform(({archivedAt, tagsJson, ...entry}) => ({
+  ...entry,
+  archived: archivedAt !== null,
+  tags: tagsJson,
+}));
 const artifactListRowSchema = artifactRowSchema.extend({
   commentCount: z.coerce.number().int().nonnegative(),
   updatedAt: z.string(),
@@ -570,7 +588,7 @@ const artifactSelect = `
     ${accessSettingSql()} AS accessSetting,
     owner_principal_id AS ownerPrincipalId,
     current_version_id AS currentVersionId,
-    created_at AS createdAt, deleted_at AS deletedAt
+    created_at AS createdAt, deleted_at AS deletedAt, archived_at AS archivedAt
   FROM artifacts
 `;
 const versionSelect = `
@@ -758,14 +776,15 @@ export function createD1ArtifactRepository(
     return result.results.map((row) => grantPrincipalRowSchema.parse(row).principalId);
   };
   const readArtifactOrNull = async (
-    projectId: string,
+    projectId: string | null,
     artifactId: string,
     includeDeleted = false,
   ): Promise<ArtifactRecord | null> => {
     const [artifactResult, tagsResult, grantsResult] = await database.batch([
       database.prepare(`${artifactSelect}
-        WHERE project_id = ? AND id = ? ${includeDeleted ? "" : "AND deleted_at IS NULL"}
-      `).bind(projectId, artifactId),
+        WHERE (? IS NULL OR project_id = ?) AND id = ?
+          ${includeDeleted ? "" : "AND deleted_at IS NULL"}
+      `).bind(projectId, projectId, artifactId),
       database.prepare(`
         SELECT artifact_id AS artifactId, tag FROM artifact_tags
         WHERE artifact_id = ? ORDER BY tag
@@ -987,11 +1006,12 @@ export function createD1ArtifactRepository(
       });
     }
   };
-  // Records a change of who sees an artifact only when the statement just
-  // before it in the same batch changed exactly one grant row.
+  // Records a change only when the statement just before it in the same batch
+  // changed exactly one row.
   const conditionalActionStatement = (
-    command: GrantArtifactAccess | RevokeArtifactAccess,
+    command: GrantArtifactAccess | RevokeArtifactAccess | SetArtifactArchived,
     versionId: string,
+    action: ArtifactActionRecord["action"] = artifactActionKinds.changeAccess,
   ) => database.prepare(`
     INSERT INTO actions (
       id, project_id, artifact_id, version_id, action, principal_id,
@@ -1003,7 +1023,7 @@ export function createD1ArtifactRepository(
     command.projectId,
     command.artifactId,
     versionId,
-    artifactActionKinds.changeAccess,
+    action,
     command.principalId,
     command.authorizedByPrincipalId,
     command.idempotencyKey,
@@ -2650,6 +2670,7 @@ export function createD1ArtifactRepository(
         SELECT
           id,
           search_name AS normalizedName,
+          archived_at AS archivedAt,
           ${accessSettingSql()} AS accessSetting,
           owner_principal_id AS ownerPrincipalId,
           created_at AS createdAt,
@@ -2721,6 +2742,7 @@ export function createD1ArtifactRepository(
             owner_principal_id AS ownerPrincipalId,
             current_version_id AS currentVersionId,
             created_at AS createdAt, deleted_at AS deletedAt,
+            archived_at AS archivedAt,
             (
               SELECT COUNT(*) FROM comment_threads
               WHERE comment_threads.project_id = artifacts.project_id
@@ -2738,6 +2760,7 @@ export function createD1ArtifactRepository(
             ) AS updatedAt
           FROM artifacts
           WHERE project_id = ? AND deleted_at IS NULL
+            ${command.archived === "include" ? "" : "AND archived_at IS NULL"}
             AND ${restrictedScopeSql("artifacts")}
             AND (? IS NULL OR id IN (SELECT value FROM json_each(?)))
             AND (? IS NULL
@@ -2796,6 +2819,7 @@ export function createD1ArtifactRepository(
           artifact.owner_principal_id AS ownerPrincipalId,
           artifact.current_version_id AS currentVersionId,
           artifact.created_at AS artifactCreatedAt,
+          artifact.archived_at AS artifactArchivedAt,
           artifact.deleted_at AS artifactDeletedAt,
           project.installation_id AS installationId,
           project.name AS projectName,
@@ -2836,6 +2860,7 @@ export function createD1ArtifactRepository(
         reviewMode: row.reviewMode,
         createdAt: row.artifactCreatedAt,
         currentVersionId: row.currentVersionId,
+        archivedAt: row.artifactArchivedAt,
         deletedAt: row.artifactDeletedAt,
         id: row.artifactId,
         grantedPrincipalIds: await readGrantedPrincipalIds(row.artifactId),
@@ -3189,6 +3214,104 @@ export function createD1ArtifactRepository(
         conditionalActionStatement(command, artifact.currentVersionId),
       ]);
       return {changed: (inserted?.meta.changes ?? 0) === 1};
+    },
+    setArtifactArchived: async (
+      command: SetArtifactArchived,
+    ): Promise<ArtifactRecord> => {
+      const artifact = await readArtifact(command.projectId, command.artifactId);
+      if ((artifact.archivedAt !== null) === command.archived) return artifact;
+      await assertActionKeyUnused(command.projectId, command.idempotencyKey);
+      await database.batch([
+        database.prepare(`
+          UPDATE artifacts SET archived_at = ?
+          WHERE project_id = ? AND id = ? AND deleted_at IS NULL
+            AND (archived_at IS NULL) = ?
+        `).bind(
+          command.archived ? command.createdAt : null,
+          command.projectId,
+          artifact.id,
+          command.archived ? 1 : 0,
+        ),
+        conditionalActionStatement(
+          command,
+          artifact.currentVersionId,
+          command.archived ? artifactActionKinds.archive : artifactActionKinds.unarchive,
+        ),
+      ]);
+      return readArtifact(command.projectId, artifact.id);
+    },
+    moveArtifact: async (command: MoveArtifact): Promise<ArtifactRecord> => {
+      const artifact = await readArtifact(command.projectId, command.artifactId);
+      const target = command.targetProjectId;
+      if (artifact.projectId === target) return artifact;
+      await assertActionKeyUnused(command.projectId, command.idempotencyKey);
+      const heldSql = `SELECT 1 FROM comment_threads thread
+        JOIN agent_dispatches dispatch ON dispatch.id = thread.dispatch_id
+        WHERE thread.artifact_id = ? AND dispatch.state IN ${activeDispatchStatesSql}`;
+      const mirroredSql = `SELECT 1 FROM git_history_project_settings
+        WHERE enabled = 1 AND project_id IN (?, ?)
+        UNION ALL
+        SELECT 1 FROM git_history_repositories WHERE artifact_id = ? AND status <> 'deleted'
+        UNION ALL
+        SELECT 1 FROM git_history_jobs WHERE artifact_id = ? AND state <> 'done'`;
+      const mirroredBindings = [artifact.projectId, target, artifact.id, artifact.id];
+      if (await database.prepare(heldSql).bind(artifact.id).first() !== null) {
+        throw heldByAgent();
+      }
+      if (await database.prepare(mirroredSql).bind(...mirroredBindings).first() !== null) {
+        throw coveredByGitHistory();
+      }
+      const threadsSql = "SELECT id FROM comment_threads WHERE artifact_id = ?";
+      try {
+        // One batch is one transaction. The guard repeats every check above, so
+        // a dispatch or an archived project that arrived since undoes the move.
+        await database.batch([
+          ...mutationGuardStatements(
+            `move:${artifact.id}:${command.idempotencyKey}`,
+            `SELECT 1 FROM artifacts JOIN projects target ON target.id = ?
+              WHERE artifacts.project_id = ? AND artifacts.id = ?
+                AND artifacts.deleted_at IS NULL AND target.archived_at IS NULL
+                AND NOT EXISTS (${heldSql}) AND NOT EXISTS (${mirroredSql})`,
+            [target, command.projectId, artifact.id, artifact.id, ...mirroredBindings],
+          ),
+          // A key both projects have used keeps its old meaning in the target;
+          // the moved row takes a key no request can send again.
+          ...artifactKeyedTables.map((table) => database.prepare(`
+            UPDATE ${table} SET idempotency_key = idempotency_key || ':' || artifact_id
+            WHERE artifact_id = ? AND EXISTS (
+              SELECT 1 FROM ${table} used
+              WHERE used.project_id = ? AND used.idempotency_key = ${table}.idempotency_key
+            )
+          `).bind(artifact.id, target)),
+          database.prepare(`
+            UPDATE comment_replies SET idempotency_key = idempotency_key || ':' || id
+            WHERE thread_id IN (${threadsSql}) AND EXISTS (
+              SELECT 1 FROM comment_replies used
+              WHERE used.project_id = ?
+                AND used.idempotency_key = comment_replies.idempotency_key
+            )
+          `).bind(artifact.id, target),
+          database.prepare("UPDATE artifacts SET project_id = ? WHERE id = ?")
+            .bind(target, artifact.id),
+          ...artifactProjectTables.map((table) =>
+            database.prepare(`UPDATE ${table} SET project_id = ? WHERE artifact_id = ?`)
+              .bind(target, artifact.id)),
+          database.prepare(`
+            UPDATE comment_replies SET project_id = ? WHERE thread_id IN (${threadsSql})
+          `).bind(target, artifact.id),
+          actionStatement(
+            {...command, projectId: target},
+            artifact.currentVersionId,
+            artifactActionKinds.move,
+          ),
+        ]);
+      } catch (cause) {
+        if (cause instanceof Error && /constraint|unique/iu.test(cause.message)) {
+          throw changedDuringManagement();
+        }
+        throw cause;
+      }
+      return readArtifact(target, artifact.id);
     },
     revokeArtifactAccess: async (
       command: RevokeArtifactAccess,

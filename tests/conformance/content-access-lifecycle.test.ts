@@ -34,7 +34,7 @@ describe("content access lifecycle", () => {
     dataDirectory = await mkdtemp(path.join(tmpdir(), "artifact-content-access-"));
     clock = new ControlledClock(new Date("2026-08-13T00:00:00.000Z"));
     const databasePath = path.join(dataDirectory, "artifact-server.db");
-    repository = new SqliteArtifactRepository(databasePath);
+    repository = new SqliteArtifactRepository(databasePath, "test-installation");
     identityRepository = new SqliteIdentityRepository(databasePath);
     runtime = ManagedRuntime.make(createLocalApplicationLayer({
       apiToken: Redacted.make("test-api-token"),

@@ -1,3 +1,4 @@
+import type {ArtifactMoveResult} from "../application/artifact-management.js";
 import {
   type ArtifactServerFailure,
   errorCodes,
@@ -16,6 +17,8 @@ export function artifactServerFailureResponse(failure: ArtifactServerFailure) {
       return {code: errorCodes.dispatchStateConflict, message: failure.message, status: 409};
     case "ArtifactNotFound":
       return {code: errorCodes.artifactNotFound, message: failure.message, status: 404};
+    case "ArtifactMoveRefused":
+      return {code: errorCodes.artifactMoveRefused, message: failure.message, status: 409};
     case "ArtifactMutationConflict":
       return {code: errorCodes.artifactMutationConflict, message: failure.message, status: 409};
     case "AuthenticationRequired":
@@ -119,4 +122,22 @@ export function artifactServerFailureResponse(failure: ArtifactServerFailure) {
 
 function casesHandled(value: never): never {
   throw new Error(`Unhandled Artifact Server failure: ${String(value)}`);
+}
+
+/** Most artifacts one move request may name. */
+export const maximumMovedArtifacts = 100;
+
+/** What became of each artifact in a move, shared by HTTP and MCP. */
+export function artifactMoveResponse(results: readonly ArtifactMoveResult[]) {
+  return results.map((result) => {
+    if (result.status === "moved") {
+      return {
+        artifactId: result.artifactId,
+        projectId: result.artifact.projectId,
+        status: result.status,
+      };
+    }
+    const {code, message} = artifactServerFailureResponse(result.failure);
+    return {artifactId: result.artifactId, error: {code, message}, status: result.status};
+  });
 }

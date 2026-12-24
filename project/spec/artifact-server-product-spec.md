@@ -71,7 +71,7 @@ tag categories, nesting, per-version tags, or a separate tag-management system.
 ### Project rules
 
 - A new installation creates one default project. Local publishing selects it automatically.
-- Every artifact belongs to exactly one project. An artifact cannot move between installations.
+- Every artifact belongs to exactly one project. An artifact can move to another project of the same installation. It cannot move between installations.
 - Projects use the installation's existing membership group. The first release has no project-specific members, roles, or access-control lists.
 - Every admitted human installation member may read and manage project artifacts. Service credentials are limited by their explicit capabilities.
 - Project identity is enforced by the repository, authorization service, uploads, idempotency records, browser sessions, HTTP API, MCP tools, audit records, backup, and restore.
@@ -390,6 +390,8 @@ artifact_commit_upload
 artifact_set_visibility
 artifact_set_tags
 artifact_set_review_mode
+artifact_set_archived
+artifact_move
 artifact_version_list
 artifact_diff
 artifact_restore_version

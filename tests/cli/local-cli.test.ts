@@ -367,19 +367,32 @@ describe("local Artifact Server CLI", () => {
         artifacts: [{artifact: {id: projectPublication.artifact.id}}],
       });
 
-      const ambiguousPublication = await runPublishCliToExit([
+      const omittedPublication = await runPublishCliToExit([
         reportPath,
         "--data",
         dataDirectory,
         "--server",
         `http://127.0.0.1:${port}`,
       ]);
-      expect(ambiguousPublication.exitCode).not.toBe(0);
-      expect(ambiguousPublication.output).toContain("PROJECT_SELECTION_REQUIRED");
-      expect(ambiguousPublication.output).toContain("Default (prj_default)");
-      expect(ambiguousPublication.output).toContain(
-        `CLI-selected project (${project.id})`,
-      );
+      expect(omittedPublication.exitCode).toBe(0);
+      expect(publicationSchema.parse(JSON.parse(omittedPublication.output)).artifact.projectId)
+        .toBe("prj_default");
+
+      // A new version finds its artifact's project without being told.
+      const nextVersion = await runPublishCliToExit([
+        reportPath,
+        "--artifact",
+        projectPublication.artifact.id,
+        "--expected-version",
+        projectPublication.version.id,
+        "--data",
+        dataDirectory,
+        "--server",
+        `http://127.0.0.1:${port}`,
+      ]);
+      expect(nextVersion.exitCode).toBe(0);
+      expect(publicationSchema.parse(JSON.parse(nextVersion.output)))
+        .toMatchObject({artifact: {id: projectPublication.artifact.id, projectId: project.id}});
     } finally {
       await stopProcess(server);
       await rm(parentDirectory, {force: true, recursive: true});

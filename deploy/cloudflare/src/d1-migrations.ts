@@ -8,7 +8,7 @@ import {defaultGitHistoryMaximumCopiedFiles} from
   "../../../src/git-history/git-history-capability.js";
 
 /** D1 schema revision required by the Cloudflare runtime. */
-export const requiredD1SchemaVersion = 13;
+export const requiredD1SchemaVersion = 14;
 
 /** SQL literal list of every action kind the ledger accepts. */
 const actionKindList = [
@@ -18,6 +18,9 @@ const actionKindList = [
   "'change_review_mode'",
   "'change_tags'",
   "'delete'",
+  "'archive'",
+  "'unarchive'",
+  "'move'",
   "'comment_create'",
   "'comment_reply'",
   "'comment_update'",
@@ -627,6 +630,7 @@ export async function migrateD1(
     await addArtifactReviewModeIfMissing(database);
     await addArtifactOwnerIfMissing(database);
     await addArtifactGrantsIfMissing(database);
+    await addArtifactArchiveIfMissing(database);
   }
   await database.batch([
     database.prepare(`
@@ -714,6 +718,40 @@ async function addArtifactOwnerIfMissing(database: D1Database): Promise<void> {
   );
   await database.batch(statements);
 }
+
+/** Record when an artifact was archived, and accept the actions that came with it. */
+async function addArtifactArchiveIfMissing(database: D1Database): Promise<void> {
+  const columns = await database.prepare("PRAGMA table_info(artifacts)")
+    .all<{name: string}>();
+  if (hasColumn(columns, "archived_at")) return;
+  const actions = await database.prepare(
+    "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'actions'",
+  ).first<{sql: string}>();
+  const acceptsArchive = actions?.sql.includes("'unarchive'") ?? false;
+  await database.batch([
+    "ALTER TABLE artifacts ADD COLUMN archived_at TEXT",
+    ...(acceptsArchive ? [] : rebuildActionsStatements),
+  ].map((statement) => database.prepare(statement)));
+}
+
+const rebuildActionsStatements = [
+  `CREATE TABLE actions_archive (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    artifact_id TEXT NOT NULL REFERENCES artifacts(id),
+    version_id TEXT NOT NULL REFERENCES versions(id),
+    action TEXT NOT NULL CHECK (action IN (${actionKindList})),
+    principal_id TEXT NOT NULL,
+    authorized_by_principal_id TEXT,
+    idempotency_key TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
+  `INSERT INTO actions_archive SELECT id, project_id, artifact_id, version_id,
+    action, principal_id, authorized_by_principal_id, idempotency_key, created_at FROM actions`,
+  "DROP TABLE actions",
+  "ALTER TABLE actions_archive RENAME TO actions",
+  "CREATE INDEX actions_artifact_created ON actions(project_id, artifact_id, created_at DESC, id DESC)",
+] as const;
 
 /** Keep the members each restricted artifact is shared with. */
 async function addArtifactGrantsIfMissing(database: D1Database): Promise<void> {

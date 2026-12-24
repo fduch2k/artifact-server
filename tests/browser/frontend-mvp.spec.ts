@@ -1679,8 +1679,13 @@ test.describe("Artifact Server frontend MVP", () => {
       await fixture.page.goto(`${fixture.server.baseUrl}/projects`);
       await expect(fixture.page).toHaveURL(/\/review\/settings\/projects$/u);
       await expect(fixture.page.getByRole("heading", {name: "Projects"})).toBeVisible();
-      const defaultProjectRow = fixture.page.getByRole("row").filter({hasText: "Default"});
-      await defaultProjectRow.getByRole("link", {name: "Settings"}).click();
+      const projectRow = (name: string) => fixture.page.getByRole("row").filter({hasText: name});
+      await projectRow("Default").getByRole("link", {name: "Settings"}).click();
+      await expect(fixture.page.getByRole("heading", {name: "Project identity"})).toBeVisible();
+      // Requests without a project need the default one, so it stays (PRJ-101).
+      await expect(fixture.page.getByRole("button", {name: "Archive project"})).toHaveCount(0);
+      await fixture.page.goto(`${fixture.server.baseUrl}/projects`);
+      await projectRow("Other project").getByRole("link", {name: "Settings"}).click();
       await expect(fixture.page.getByRole("heading", {name: "Project identity"})).toBeVisible();
       await expect(fixture.page.getByRole("heading", {name: "Git history"})).toHaveCount(0);
       await expect(fixture.page.getByRole("link", {name: "Artifact Server"})).toContainText("Settings");
@@ -1705,9 +1710,9 @@ test.describe("Artifact Server frontend MVP", () => {
       const lifecycleBox = await fixture.page.getByLabel("Project lifecycle").boundingBox();
       const archiveBox = await fixture.page.getByRole("button", {name: "Archive project"}).boundingBox();
       expect(archiveBox?.width).toBeLessThan((lifecycleBox?.width ?? 0) / 2);
-      await fixture.page.getByLabel("Project name").fill("Default renamed");
+      await fixture.page.getByLabel("Project name").fill("Other renamed");
       await fixture.page.getByRole("button", {name: "Save name"}).click();
-      await expect(fixture.page.getByRole("heading", {name: "Default renamed"})).toBeVisible();
+      await expect(fixture.page.getByRole("heading", {name: "Other renamed"})).toBeVisible();
       await fixture.page.getByRole("button", {name: "Archive project"}).click();
       await fixture.page.getByRole("button", {name: "Archive project", exact: true}).last().click();
       await expect(

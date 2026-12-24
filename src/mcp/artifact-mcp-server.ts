@@ -58,6 +58,7 @@ import {
   type CommentThreadRecord,
   type PageCursor,
   type PublishedVersion,
+  defaultProjectId,
   type ProjectRecord,
   type RegisteredAgentRecord,
   type SourceBindingRecord,
@@ -96,7 +97,11 @@ import {
   versionBrowserUrl,
   versionFileBrowserUrl,
 } from "../http/artifact-http-links.js";
-import {artifactServerFailureResponse} from "../http/artifact-http-failure.js";
+import {
+  artifactMoveResponse,
+  artifactServerFailureResponse,
+  maximumMovedArtifacts,
+} from "../http/artifact-http-failure.js";
 import {
   renderBundleMessage,
   type BundleItem,
@@ -132,6 +137,7 @@ const declaredFileSchema = z.object({
   size: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
 }).strict();
 const artifactRecordSchema = z.object({
+  archivedAt: z.string().nullable(),
   accessSetting: accessSettingSchema,
   createdAt: z.string(),
   ownerPrincipalId: z.string().nullable(),
@@ -160,6 +166,7 @@ const projectProjectionSchema = z.object({
   archivedAt: z.string().nullable(),
   createdAt: z.string(),
   id: z.string(),
+  isDefault: z.boolean(),
   name: z.string(),
 }).strict();
 const projectGitHistorySettingSchema = z.object({
@@ -641,7 +648,7 @@ export function createArtifactMcpServer(
     {
       title: "List projects",
       description:
-        "List this installation's projects. Use a returned project ID in artifact tools when more than one active project exists.",
+        "List this installation's projects and mark the default one. A new artifact that names no projectId goes to the default project; pass a returned project ID to publish or list elsewhere.",
       inputSchema: z.object({}).strict(),
       outputSchema: z.object({
         projects: z.array(projectProjectionSchema),
@@ -663,7 +670,7 @@ export function createArtifactMcpServer(
     {
       title: "Create a project",
       description:
-        "Create a project in this installation. After a second active project exists, artifact tools require projectId.",
+        "Create a project in this installation. Artifacts still go to the default project unless projectId names this one.",
       inputSchema: z.object({
         name: z.string().trim().min(1).max(120),
       }).strict(),
@@ -868,7 +875,7 @@ export function createArtifactMcpServer(
     {
       title: "List artifacts",
       description:
-        "Find artifacts visible to the caller. Every word of query must start a word of the name or of a tag; page contents are not searched. Every tag in tags must be on the artifact, and has keeps only the caller's own (mine), publicly linked (public), or commented artifacts. tagChoices lists existing tags with the number of artifacts each would leave: reuse them instead of inventing new ones. Use nextCursor to continue a large result set.",
+        "Find artifacts visible to the caller. Every word of query must start a word of the name or of a tag; page contents are not searched. Every tag in tags must be on the artifact, and has keeps only the caller's own (mine), publicly linked (public), or commented artifacts. Archived artifacts are left out; has: [\"archived\"] finds only them. tagChoices lists existing tags with the number of artifacts each would leave: reuse them instead of inventing new ones. Use nextCursor to continue a large result set.",
       inputSchema: z.object({
         cursor: z.string().max(1_024).nullable().default(null),
         has: z.array(z.enum(catalogProperties)).max(catalogProperties.length).default([]),
@@ -882,6 +889,7 @@ export function createArtifactMcpServer(
       outputSchema: z.object({
         artifacts: z.array(z.object({
           accessSetting: accessSettingSchema,
+          archivedAt: z.string().nullable(),
           browserUrl: z.url(),
           createdAt: z.string(),
           currentVersionId: z.string(),
@@ -920,6 +928,7 @@ export function createArtifactMcpServer(
       return {
         artifacts: page.items.map((artifact) => ({
           accessSetting: artifact.accessSetting,
+          archivedAt: artifact.archivedAt,
           browserUrl: artifactBrowserUrl(applicationUrl, artifact.id),
           createdAt: artifact.createdAt,
           currentVersionId: artifact.currentVersionId,
@@ -1310,7 +1319,7 @@ export function createArtifactMcpServer(
     {
       title: "Commit an uploaded version",
       description:
-        "After every upload-plan URL has received its exact file bytes, commit the upload as a new artifact or an optimistic new version. Returns a durable review URL for the exact version; give that URL to the user first. Retrying the same idempotency key and input returns the original result.",
+        "After every upload-plan URL has received its exact file bytes, commit the upload as a new artifact or an optimistic new version. Returns a durable review URL for the exact version; give that URL to the user first. Pass projectId only when artifact_create_upload was given one. Retrying the same idempotency key and input returns the original result.",
       inputSchema: z.object({
         idempotencyKey: idempotencyKeySchema,
         projectId: optionalProjectIdSchema,
@@ -1399,6 +1408,75 @@ export function createArtifactMcpServer(
           : null,
       };
     }),
+  );
+
+  registerNudgedTool(
+    "artifact_set_archived",
+    {
+      title: "Archive an artifact or bring it back",
+      description:
+        "Archive an artifact so that it leaves the default list and search, or bring it back with archived: false. Its links, versions, comments, and access do not change: an archived public link still opens. Archive only when the user asks for it.",
+      inputSchema: z.object({
+        archived: z.boolean(),
+        artifactId: artifactIdSchema,
+        idempotencyKey: idempotencyKeySchema,
+        projectId: optionalProjectIdSchema,
+      }).strict(),
+      outputSchema: z.object({artifact: artifactRecordSchema}).strict(),
+      annotations: idempotentWriteAnnotations,
+    },
+    async (input) => toolResult(async () => ({
+      artifact: await runMcpApplicationEffect(
+        dependencies,
+        ArtifactManagementService.use((management) =>
+          management.setArchived({...input, principal: identity.principal})
+        ),
+      ),
+    })),
+  );
+
+  registerNudgedTool(
+    "artifact_move",
+    {
+      title: "Move artifacts to another project",
+      description:
+        "Move one or more artifacts, wherever they are, to an active project from project_list. Each artifact keeps its ID, links, versions, comments, tags, owner, access, and history. Each one moves whole or stays; read every result, because some may be refused. An artifact whose comments an agent is working on, or that Git history covers, is refused.",
+      inputSchema: z.object({
+        artifactIds: z.array(artifactIdSchema).min(1).max(maximumMovedArtifacts),
+        idempotencyKey: idempotencyKeySchema,
+        projectId: z.string().min(1).max(200),
+      }).strict(),
+      outputSchema: z.object({
+        results: z.array(z.discriminatedUnion("status", [
+          z.object({
+            artifactId: z.string(),
+            projectId: z.string(),
+            status: z.literal("moved"),
+          }).strict(),
+          z.object({
+            artifactId: z.string(),
+            error: z.object({code: z.string(), message: z.string()}).strict(),
+            status: z.literal("refused"),
+          }).strict(),
+        ])),
+      }).strict(),
+      annotations: idempotentWriteAnnotations,
+    },
+    async ({artifactIds, idempotencyKey, projectId}) => toolResult(async () => ({
+      results: artifactMoveResponse(
+        await runMcpApplicationEffect(
+          dependencies,
+          ArtifactManagementService.use((management) =>
+            management.moveArtifacts({
+              artifactIds: [...new Set(artifactIds)],
+              idempotencyKey,
+              principal: identity.principal,
+              targetProjectId: projectId,
+            })
+          ),
+        ),
+      ),
+    })),
   );
 
   registerNudgedTool(
@@ -2428,7 +2506,7 @@ function agentInstructions(mode: "local" | "remote"): string {
   return [
     "Artifact Server stores actual files as immutable versions. It does not accept inline HTML, CSS, JavaScript, base64, or invented file contents through MCP.",
     "Start with artifact_capabilities when you do not know this installation's limits.",
-    "Artifacts belong to projects. Omit projectId only when the installation has one active project; otherwise call project_list and choose explicitly.",
+    "Artifacts belong to projects. Without projectId a new artifact and a list use the default project; pass the ID of another project from project_list to use that one. A tool that takes an artifactId finds the artifact's own project, so omit projectId there.",
     "For publishing, inspect the selected file or finished directory on the client, compute each relative path, byte length, media type, and SHA-256 fingerprint, call artifact_create_upload, PUT the exact bytes to every returned uploadUrl with Authorization: Bearer <uploadGrant.token>, then call artifact_commit_upload. The upload grant works only for that upload; never print it or repeat it in chat.",
     "After publishing, always give the user links.review first so they can see the exact version full screen and comment. Mention links.version second when the raw artifact is useful. Do not put content bootstrap URLs or credentials in chat.",
     "When publishing a new version, first call artifact_get and pass its current version ID as expectedCurrentVersionId. On conflict, inspect the new current version before retrying.",
@@ -2479,7 +2557,7 @@ function capabilities(
     },
     projects: {
       omittedProjectRule:
-        "Omission selects the only active project. Multiple active projects require an explicit projectId.",
+        "Omission selects the default project for new artifacts and lists, and the artifact's own project for an existing artifact.",
       scope: "project" as const,
     },
     sharing: {
@@ -2535,6 +2613,7 @@ function projectProjection(project: ProjectRecord) {
     archivedAt: project.archivedAt,
     createdAt: project.createdAt,
     id: project.id,
+    isDefault: project.id === defaultProjectId,
     name: project.name,
   };
 }

@@ -514,6 +514,15 @@ function ArtifactReview({
           return selected ?? loadedDetails.current.version.id;
         });
       } catch (caught) {
+        if (caught instanceof ApiError && caught.status === 404) {
+          // A link names the project the artifact was in when it was copied.
+          const found = await api.artifactAnywhere(selectedArtifactId).catch(() => null);
+          if (!current) return;
+          if (found !== null && projects.some(({id}) => id === found.artifact.projectId)) {
+            setProjectId(found.artifact.projectId);
+            return;
+          }
+        }
         if (!current) return;
         setDetails(null);
         setVersions([]);
@@ -528,7 +537,7 @@ function ArtifactReview({
     return () => {
       current = false;
     };
-  }, [detailAttempt, projectId, selectedArtifactId]);
+  }, [detailAttempt, projectId, projects, selectedArtifactId]);
 
   const activeArtifact = useRef(selectedArtifactId);
   useEffect(() => {
@@ -710,8 +719,9 @@ function ArtifactReview({
     && session.principal.kind === "human"
     && session.principal.authorizedByPrincipalId === null
     && session.principal.membershipRole !== "administrator";
-  const ownsManagement = !sessionIsOwnerScoped
-    || details?.artifact.ownerPrincipalId === session.principal.id;
+  const mayManage = ({ownerPrincipalId}: ArtifactDetails["artifact"]): boolean =>
+    !sessionIsOwnerScoped || ownerPrincipalId === session.principal.id;
+  const ownsManagement = details !== null && mayManage(details.artifact);
   const canManageSelectedArtifact = canManageArtifacts && ownsManagement;
   // Agent setup texts lead with a personal key only where this person can issue one.
   const canIssuePersonalApiKey = session.capabilities.personalApiKeys !== null
@@ -779,6 +789,20 @@ function ArtifactReview({
       ? {...current, artifact}
       : current);
     catalog.replaceArtifact(artifact);
+  };
+  const showArchived = (artifact: ArtifactDetails["artifact"]): void => {
+    updateArtifact(artifact);
+    catalog.removeArtifact(artifact.id);
+  };
+  /** Whoever moves artifacts from the list stays with the list, even when the open one leaves it. */
+  const showMoved = (moved: readonly ArtifactDetails["artifact"][]): void => {
+    const ids = new Set(moved.map(({id}) => id));
+    if (selectedArtifactId !== null && ids.has(selectedArtifactId)) {
+      setSelectedArtifactId(null);
+      setSelectedVersionId(null);
+      setSelectedPath(null);
+    }
+    catalog.removeArtifacts(ids);
   };
   const refreshRelease = async (): Promise<void> => {
     if (selectedArtifactId === null) return;
@@ -1322,13 +1346,16 @@ function ArtifactReview({
           </header>
 
           <CatalogBrowser
+            canOrganize={(artifact) => canManageAccess && mayManage(artifact)}
             catalog={catalog}
             details={details}
+            onMoved={showMoved}
             onReveal={() => {
               if (phoneScreen.matches) setCatalogOpen(false);
               previewPanelRef.current?.focus({preventScroll: true});
             }}
             onSelect={selectArtifact}
+            projects={projects}
             selectedArtifactId={selectedArtifactId}
             versionCount={versions.length}
             viewerPrincipalId={session.principal.id}
@@ -1873,13 +1900,17 @@ function ArtifactReview({
               ) : inspectorTab === "details" ? (
                 <DetailsInspector
                   canManage={canManageSelectedArtifact}
+                  canOrganize={canManageAccess && ownsManagement}
                   details={details}
                   linkedArtifacts={session.capabilities.linkedArtifacts}
+                  onArchived={showArchived}
                   onCapture={captureLinkedArtifact}
+                  onMoved={(_, targetProjectId) => setProjectId(targetProjectId)}
                   onOpenLive={openLinkedArtifact}
                   onTagsChange={changeTags}
                   onTombstone={tombstoneArtifact}
                   onTransferOwner={transferOwnership}
+                  projects={projects}
                   version={selectedVersion}
                   viewer={session.principal}
                 />

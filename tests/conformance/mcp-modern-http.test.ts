@@ -207,6 +207,8 @@ describe("modern MCP HTTP", () => {
       "artifact_create_upload",
       "artifact_commit_upload",
       "artifact_set_visibility",
+      "artifact_set_archived",
+      "artifact_move",
       "artifact_set_review_mode",
       "artifact_set_tags",
       "artifact_restore_version",
@@ -777,16 +779,11 @@ describe("modern MCP HTTP", () => {
       project: z.object({id: z.string(), name: z.literal("MCP project")}),
     }).parse(created.structuredContent).project;
 
-    const ambiguous = await callTool(server, installation.apiToken, {
+    const omitted = await callTool(server, installation.apiToken, {
       arguments: {cursor: null, limit: 10, projectId: null, tag: null},
       name: "artifact_list",
     });
-    expect(ambiguous).toMatchObject({
-      isError: true,
-      structuredContent: {
-        error: {code: "PROJECT_SELECTION_REQUIRED"},
-      },
-    });
+    expect(omitted.isError ?? false).toBe(false);
 
     const renamed = await callTool(server, installation.apiToken, {
       arguments: {name: "Renamed MCP project", projectId: project.id},

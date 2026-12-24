@@ -6,6 +6,8 @@ export type CatalogSort = typeof catalogSorts[number];
 
 /** What the catalog needs to know about one artifact to find, count, and order it. */
 export interface CatalogEntry {
+  /** Archived artifacts are found only when a query asks for them. */
+  readonly archived: boolean;
   readonly accessSetting: AccessSetting;
   readonly commentCount: number;
   readonly createdAt: string;
@@ -19,7 +21,7 @@ export interface CatalogEntry {
 }
 
 /** Properties the server derives; nobody assigns them as tags. */
-export const catalogProperties = ["mine", "public", "commented"] as const;
+export const catalogProperties = ["mine", "public", "commented", "archived"] as const;
 export type CatalogProperty = typeof catalogProperties[number];
 
 /** One catalog question. Text and tags arrive normalized. */
@@ -91,6 +93,11 @@ function startsWords(term: string, words: readonly string[]): boolean {
   return catalogWords(term).every((part) => words.some((word) => word.startsWith(part)));
 }
 
+/** Whether the artifact answers every word of the question. */
+function matchesText({matched}: IndexedEntry): boolean {
+  return matched.every(Boolean);
+}
+
 /** Answer one query over the artifacts its reader may see. */
 export function searchCatalog(
   entries: readonly CatalogEntry[],
@@ -101,20 +108,23 @@ export function searchCatalog(
   const terms = catalogTerms(query.text);
   const selected = new Set(query.tags);
   const uses = new Map<string, number>();
-  for (const {tags} of entries) {
+  const archivedOnly = query.properties.includes("archived");
+  for (const {archived, tags} of entries) {
+    if (archived !== archivedOnly) continue;
     for (const tag of tags) uses.set(tag, (uses.get(tag) ?? 0) + 1);
   }
-  const candidates: IndexedEntry[] = entries
+  const everywhere: IndexedEntry[] = entries
     .filter((entry) =>
       query.tags.every((tag) => entry.tags.includes(tag)) &&
-      query.properties.every((property) => hasProperty(entry, property, query))
+      query.properties.every((property) =>
+        property === "archived" || hasProperty(entry, property, query))
     )
     .map((entry) => {
       const words = [entry.normalizedName, ...entry.tags].flatMap(catalogWords);
       return {entry, matched: terms.map((term) => startsWords(term, words))};
     });
-  const found = candidates.filter(({matched}) => matched.every(Boolean))
-    .map(({entry}) => entry);
+  const candidates = everywhere.filter(({entry}) => entry.archived === archivedOnly);
+  const found = candidates.filter(matchesText).map(({entry}) => entry);
 
   const matching = matchingTags(candidates, terms, [...uses.keys()], selected);
   const choices = matching.length > 0
@@ -132,6 +142,9 @@ export function searchCatalog(
     ids: page.map(({entry}) => entry.id),
     next: rest.length > limit ? page.at(-1)?.position ?? null : null,
     propertyCounts: {
+      // What the default view leaves out, so an empty result can point to it.
+      archived: everywhere.filter((indexed) =>
+        indexed.entry.archived && matchesText(indexed)).length,
       commented: countWith(found, "commented", query),
       mine: countWith(found, "mine", query),
       public: countWith(found, "public", query),
@@ -147,6 +160,7 @@ function hasProperty(
   property: CatalogProperty,
   query: CatalogQuery,
 ): boolean {
+  if (property === "archived") return entry.archived;
   if (property === "commented") return entry.commentCount > 0;
   if (property === "public") return entry.accessSetting === "public_link";
   return entry.ownerPrincipalId === query.viewerPrincipalId;

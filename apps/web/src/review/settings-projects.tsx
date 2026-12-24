@@ -143,6 +143,7 @@ export function SettingsProjects({
                     <StatusBadge tone={project.archivedAt === null ? "primary" : "neutral"}>
                       {project.archivedAt === null ? "Active" : "Archived"}
                     </StatusBadge>
+                    {project.isDefault === true ? <StatusBadge>Default</StatusBadge> : null}
                   </td>
                   <td className="px-4 py-4 text-muted-foreground"><span className="as-settings-table__label">Created </span>
                     {formatTimestamp(project.createdAt)}
@@ -374,12 +375,14 @@ export function SettingsProject({
         <div>
           <h2 className="font-heading text-lg font-semibold" id="project-lifecycle-heading">Project lifecycle</h2>
           <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">
-            {project.archivedAt === null
+            {project.archivedAt === null && project.isDefault === true
+              ? "This is the default project. It receives artifacts published without a project, so it stays active."
+              : project.archivedAt === null
               ? "Archiving stops new artifacts and versions. Existing reads, links, and immutable history remain."
               : "Unarchive this project to accept new artifacts and versions again."}
           </p>
         </div>
-        {canManage ? (
+        {canManage && (project.isDefault !== true || project.archivedAt !== null) ? (
           <Dialog onOpenChange={setArchiveOpen} open={archiveOpen}>
             <DialogTrigger
               render={(

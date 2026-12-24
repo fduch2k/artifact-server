@@ -27,6 +27,7 @@ import type {
   CreatePreviewLease,
   ExchangeContentBootstrap,
 } from "../core/ports.js";
+import {makeProjectSelection} from "./artifact-project.js";
 import {
   type AuthorizationOperations,
   AuthorizationService,
@@ -242,18 +243,11 @@ function makeContentAccessService(
   projects: ProjectManagementService["Service"],
   visibility: ArtifactVisibilityService["Service"],
 ): ContentAccessOperations {
+  const selectProject = makeProjectSelection(projects, visibility);
   const resolveAuthorizedTarget = Effect.fn(
     "ContentAccessService.resolveAuthorizedTarget",
   )(function*(command: IssueContentBootstrapCommand) {
-    const project = command.projectId === null
-      ? yield* projects.resolveActiveProject({
-        principal: command.principal,
-        projectId: null,
-      })
-      : yield* projects.getProject({
-        principal: command.principal,
-        projectId: command.projectId,
-      });
+    const project = yield* selectProject.ofArtifact(command);
     const current = yield* visibility.requireCurrentVersion(
       command.principal,
       project.id,

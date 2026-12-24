@@ -320,7 +320,11 @@ async function listProjectArtifacts(
   cursor?: string,
   accumulated: readonly ProjectArtifact[] = [],
 ): Promise<readonly ProjectArtifact[]> {
-  const query = new URLSearchParams({limit: "100", project: projectId});
+  const query = new URLSearchParams({
+    archived: "include",
+    limit: "100",
+    projectId,
+  });
   if (cursor !== undefined) query.set("cursor", cursor);
   const response = await authenticatedFetch(
     connection,

@@ -1,32 +1,42 @@
 import {Dialog} from "@base-ui/react/dialog";
 import {useEffect, useRef, useState, type ReactNode} from "react";
 
-import type {ArtifactDetails, ArtifactVersion, Principal} from "@/api/client";
+import type {Artifact, ArtifactDetails, ArtifactVersion, Principal, Project} from "@/api/client";
 import {formatTimestamp, sourceDriftDescription, sourceFreshnessLabel} from "@/lib/presentation";
 import {CopyField} from "./copy-field.tsx";
 import {InspectorSection} from "./inspector-section.tsx";
+import {ArtifactListing, ArtifactProject} from "./review-organize.tsx";
 import {ArtifactOwner, principalName, principalTitle} from "./review-owner.tsx";
 
 export function DetailsInspector({
   canManage,
+  canOrganize,
   details,
   linkedArtifacts,
+  onArchived,
   onCapture,
+  onMoved,
   onOpenLive,
   onTagsChange,
   onTombstone,
   onTransferOwner,
+  projects,
   version,
   viewer,
 }: {
   readonly canManage: boolean;
+  /** Archiving and moving stay possible when the project itself is archived. */
+  readonly canOrganize: boolean;
   readonly details: ArtifactDetails;
   readonly linkedArtifacts: boolean;
+  readonly onArchived: (artifact: Artifact) => void;
   readonly onCapture: () => Promise<void>;
+  readonly onMoved: (moved: readonly Artifact[], projectId: string) => void;
   readonly onOpenLive: () => Promise<void>;
   readonly onTagsChange: (tags: readonly string[]) => Promise<void>;
   readonly onTombstone: () => Promise<boolean>;
   readonly onTransferOwner: (ownerPrincipalId: string) => Promise<void>;
+  readonly projects: readonly Project[];
   readonly version: ArtifactVersion;
   readonly viewer: Principal;
 }) {
@@ -60,6 +70,28 @@ export function DetailsInspector({
               onTransfer={onTransferOwner}
               owner={details.owner}
               viewer={viewer}
+            />
+          )}
+        />
+        <InspectorRow
+          label="Project"
+          value={(
+            <ArtifactProject
+              artifact={details.artifact}
+              canManage={canOrganize}
+              onMoved={onMoved}
+              projects={projects}
+            />
+          )}
+        />
+        <InspectorRow
+          label="Listing"
+          value={(
+            <ArtifactListing
+              artifact={details.artifact}
+              canManage={canOrganize}
+              key={details.artifact.id}
+              onChange={onArchived}
             />
           )}
         />

@@ -1,5 +1,6 @@
 import { Context, Effect, Layer } from "effect";
 
+import {makeProjectSelection} from "./artifact-project.js";
 import {
   type AuthorizationOperations,
   AuthorizationService,
@@ -142,6 +143,7 @@ function makeCompareArtifactService(
   projects: ProjectManagementService["Service"],
   visibility: ArtifactVisibilityService["Service"],
 ): CompareArtifactOperations {
+  const selectProject = makeProjectSelection(projects, visibility);
   const requireVersion = Effect.fn("CompareArtifactService.requireVersion")(
     function*(artifact: VisibleArtifact, versionId: string) {
       const version = yield* visibility.findVersionOf(artifact, versionId);
@@ -189,15 +191,7 @@ function makeCompareArtifactService(
 
   const compareVersions = Effect.fn("CompareArtifactService.compareVersions")(
     function*(command: CompareArtifactVersionsCommand) {
-      const project = command.projectId === null
-        ? yield* projects.resolveActiveProject({
-          principal: command.principal,
-          projectId: null,
-        })
-        : yield* projects.getProject({
-          principal: command.principal,
-          projectId: command.projectId,
-        });
+      const project = yield* selectProject.ofArtifact(command);
       const artifact = yield* visibility.requireArtifact(
         command.principal,
         project.id,

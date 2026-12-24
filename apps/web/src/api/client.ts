@@ -121,6 +121,8 @@ const projectSchema = z.object({
   createdAt: z.string(),
   id: z.string(),
   installationId: z.string(),
+  /** Absent where a project is named beside something else. */
+  isDefault: z.boolean().optional(),
   name: z.string(),
 });
 const projectGitHistorySettingSchema = z.object({
@@ -147,6 +149,8 @@ const projectGitHistoryEstimateSchema = z.object({
 
 const artifactSchema = z.object({
   accessSetting: accessSettingSchema,
+  /** When it left the default list; null while it is listed. */
+  archivedAt: z.string().nullable().default(null),
   createdAt: z.string(),
   ownerPrincipalId: z.string().nullable(),
   currentVersionId: z.string(),
@@ -357,7 +361,7 @@ export const catalogSorts = ["updated", "newest", "comments"] as const;
 export type CatalogSort = typeof catalogSorts[number];
 
 /** Properties the server derives; nobody assigns them as tags. */
-export const catalogProperties = ["mine", "public", "commented"] as const;
+export const catalogProperties = ["mine", "public", "commented", "archived"] as const;
 export type CatalogProperty = typeof catalogProperties[number];
 
 /** A tag the reader could choose next. */
@@ -399,6 +403,7 @@ export interface ArtifactDetails {
 
 export interface ArtifactAction {
   readonly action:
+    | "archive"
     | "capture"
     | "change_access"
     | "change_review_mode"
@@ -411,9 +416,11 @@ export interface ArtifactAction {
     | "comment_update"
     | "delete"
     | "link"
+    | "move"
     | "publish"
     | "relink"
-    | "restore";
+    | "restore"
+    | "unarchive";
   /** Who did it, named by the server for this reader. */
   readonly actor: PrincipalAttribution | null;
   readonly artifactId: string;
@@ -481,6 +488,7 @@ const catalogPageSchema: z.ZodType<CatalogPage> = artifactPageSchema.extend({
   catalog: z.object({
     choice: z.enum(["matching", "narrowing"]),
     propertyCounts: z.object({
+      archived: z.number().int().nonnegative(),
       commented: z.number().int().nonnegative(),
       mine: z.number().int().nonnegative(),
       public: z.number().int().nonnegative(),
@@ -524,6 +532,7 @@ export type LinkedPublication = z.infer<typeof linkedPublicationSchema>;
 
 const actionSchema: z.ZodType<ArtifactAction> = z.object({
   action: z.enum([
+    "archive",
     "capture",
     "change_access",
     "change_review_mode",
@@ -536,9 +545,11 @@ const actionSchema: z.ZodType<ArtifactAction> = z.object({
     "comment_update",
     "delete",
     "link",
+    "move",
     "publish",
     "relink",
     "restore",
+    "unarchive",
   ]),
   actor: principalAttributionSchema.nullable(),
   artifactId: z.string(),
@@ -1128,6 +1139,46 @@ export const api = {
     artifactDetailsSchema,
     `/api/v1/artifacts/${encodeURIComponent(artifactId)}?${projectQuery(projectId)}`,
   ),
+  /** Read an artifact whose project is not known, or is no longer the named one. */
+  artifactAnywhere: (artifactId: string) => request(
+    artifactDetailsSchema,
+    `/api/v1/artifacts/${encodeURIComponent(artifactId)}`,
+  ),
+  setArtifactArchived: async (
+    projectId: string,
+    artifactId: string,
+    archived: boolean,
+    idempotencyKey: string,
+  ) => (await request(
+    z.object({artifact: artifactSchema}),
+    `/api/v1/artifacts/${encodeURIComponent(artifactId)}/archived?${projectQuery(projectId)}`,
+    {
+      body: JSON.stringify({archived}),
+      headers: mutationHeaders(idempotencyKey),
+      method: "PATCH",
+    },
+  )).artifact,
+  /** Move artifacts to an active project. Each one moves whole or stays. */
+  moveArtifacts: async (
+    artifactIds: readonly string[],
+    projectId: string,
+    idempotencyKey: string,
+  ) => (await request(
+    z.object({results: z.array(z.discriminatedUnion("status", [
+      z.object({artifactId: z.string(), status: z.literal("moved")}),
+      z.object({
+        artifactId: z.string(),
+        error: z.object({message: z.string()}),
+        status: z.literal("refused"),
+      }),
+    ]))}),
+    "/api/v1/artifacts/move",
+    {
+      body: JSON.stringify({artifactIds, projectId}),
+      headers: mutationHeaders(idempotencyKey),
+      method: "POST",
+    },
+  )).results,
   versions: (projectId: string, artifactId: string) => request(
     z.object({
       artifactId: z.string(),

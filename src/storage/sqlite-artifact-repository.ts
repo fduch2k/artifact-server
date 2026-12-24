@@ -126,7 +126,9 @@ import type {
   ProjectRepository,
   RenameProject,
   RestoreArtifactVersion,
+  MoveArtifact,
   RevokeArtifactAccess,
+  SetArtifactArchived,
   SetProjectArchive,
   SourceBindingRepository,
   SourceBindingWrite,
@@ -139,6 +141,13 @@ import {
   registeredAgentRetentionMilliseconds,
 } from "../core/publishing-limits.js";
 import { createManifest } from "../manifest/create-manifest.js";
+import {
+  activeDispatchStatesSql,
+  artifactKeyedTables,
+  artifactProjectTables,
+  coveredByGitHistory,
+  heldByAgent,
+} from "./artifact-move.js";
 import {requiredSqliteSchemaVersion} from "./sqlite-schema.js";
 import type {
   ListPublicLinks,
@@ -190,6 +199,7 @@ const uploadStatusSchema = z.enum([
 const routingModeSchema = z.enum([routingModes.static, routingModes.spa]);
 const artifactActionKindSchema = z.enum([
   artifactActionKinds.capture,
+  artifactActionKinds.archive,
   artifactActionKinds.changeAccess,
   artifactActionKinds.changeReviewMode,
   artifactActionKinds.changeTags,
@@ -201,9 +211,11 @@ const artifactActionKindSchema = z.enum([
   artifactActionKinds.commentUpdate,
   artifactActionKinds.delete,
   artifactActionKinds.link,
+  artifactActionKinds.move,
   artifactActionKinds.publish,
   artifactActionKinds.relink,
   artifactActionKinds.restore,
+  artifactActionKinds.unarchive,
 ]);
 const sourceFreshnessSchema = z.enum([
   sourceFreshnessStates.inSync,
@@ -223,6 +235,7 @@ const publishedRowSchema = z.object({
   reviewMode: reviewModeSchema,
   accessSetting: accessSettingSchema,
   artifactCreatedAt: z.string(),
+  artifactArchivedAt: z.string().nullable(),
   artifactDeletedAt: z.string().nullable(),
   artifactId: z.string(),
   artifactName: z.string(),
@@ -277,6 +290,7 @@ const artifactActionRowSchema = z.object({
   versionId: z.string(),
 });
 const artifactRowSchema = z.object({
+  archivedAt: z.string().nullable(),
   reviewMode: reviewModeSchema,
   accessSetting: accessSettingSchema,
   createdAt: z.string(),
@@ -288,6 +302,7 @@ const artifactRowSchema = z.object({
   projectId: z.string(),
 });
 const catalogEntryRowSchema = z.object({
+  archivedAt: z.string().nullable(),
   accessSetting: z.enum(["account_required", "public_link", "restricted"]),
   commentCount: z.number().int().nonnegative(),
   createdAt: z.string(),
@@ -296,7 +311,11 @@ const catalogEntryRowSchema = z.object({
   ownerPrincipalId: z.string().nullable(),
   tagsJson: z.string().transform((tags) => z.array(z.string()).parse(JSON.parse(tags))),
   updatedAt: z.string(),
-}).transform(({tagsJson, ...entry}) => ({...entry, tags: tagsJson}));
+}).transform(({archivedAt, tagsJson, ...entry}) => ({
+  ...entry,
+  archived: archivedAt !== null,
+  tags: tagsJson,
+}));
 const artifactListRowSchema = artifactRowSchema.extend({
   commentCount: z.number().int().nonnegative(),
   updatedAt: z.string(),
@@ -1997,6 +2016,119 @@ export class SqliteArtifactRepository implements
     );
   }
 
+  setArtifactArchived(command: SetArtifactArchived): Promise<ArtifactRecord> {
+    return Promise.resolve().then(() =>
+      this.#transaction(() => {
+        const artifact = this.#readArtifact(command.projectId, command.artifactId);
+        if ((artifact.archivedAt !== null) === command.archived) return artifact;
+        this.#assertActionKeyUnused(command.projectId, command.idempotencyKey);
+        const archivedAt = command.archived ? command.createdAt : null;
+        this.#database
+          .prepare("UPDATE artifacts SET archived_at = ? WHERE project_id = ? AND id = ?")
+          .run(archivedAt, command.projectId, artifact.id);
+        this.#insertAction(
+          command.projectId,
+          artifact.id,
+          artifact.currentVersionId,
+          command.idempotencyKey,
+          command.createdAt,
+          command.archived ? artifactActionKinds.archive : artifactActionKinds.unarchive,
+          command.principalId,
+          command.authorizedByPrincipalId,
+        );
+        return {...artifact, archivedAt};
+      }),
+    );
+  }
+
+  moveArtifact(command: MoveArtifact): Promise<ArtifactRecord> {
+    return Promise.resolve().then(() =>
+      this.#transaction(() => {
+        const artifact = this.#readArtifact(command.projectId, command.artifactId);
+        const target = command.targetProjectId;
+        if (artifact.projectId === target) return artifact;
+        this.#assertProjectActive(target);
+        this.#assertActionKeyUnused(command.projectId, command.idempotencyKey);
+        this.#assertArtifactMovable(artifact, target);
+        // A key both projects have used keeps its old meaning in the target;
+        // the moved row takes a key no request can send again.
+        for (const table of artifactKeyedTables) {
+          this.#database
+            .prepare(
+              `UPDATE ${table} SET idempotency_key = idempotency_key || ':' || artifact_id
+               WHERE artifact_id = ? AND EXISTS (
+                 SELECT 1 FROM ${table} used
+                 WHERE used.project_id = ? AND used.idempotency_key = ${table}.idempotency_key
+               )`,
+            )
+            .run(artifact.id, target);
+        }
+        this.#database
+          .prepare(
+            `UPDATE comment_replies SET idempotency_key = idempotency_key || ':' || id
+             WHERE thread_id IN (SELECT id FROM comment_threads WHERE artifact_id = ?)
+               AND EXISTS (
+                 SELECT 1 FROM comment_replies used
+                 WHERE used.project_id = ?
+                   AND used.idempotency_key = comment_replies.idempotency_key
+               )`,
+          )
+          .run(artifact.id, target);
+        // The artifact goes first: every other row may only follow it.
+        this.#database
+          .prepare("UPDATE artifacts SET project_id = ? WHERE id = ?")
+          .run(target, artifact.id);
+        for (const table of artifactProjectTables) {
+          this.#database
+            .prepare(`UPDATE ${table} SET project_id = ? WHERE artifact_id = ?`)
+            .run(target, artifact.id);
+        }
+        this.#database
+          .prepare(
+            `UPDATE comment_replies SET project_id = ?
+             WHERE thread_id IN (SELECT id FROM comment_threads WHERE artifact_id = ?)`,
+          )
+          .run(target, artifact.id);
+        this.#insertAction(
+          target,
+          artifact.id,
+          artifact.currentVersionId,
+          command.idempotencyKey,
+          command.createdAt,
+          artifactActionKinds.move,
+          command.principalId,
+          command.authorizedByPrincipalId,
+        );
+        return this.#readArtifact(target, artifact.id);
+      }),
+    );
+  }
+
+  #assertArtifactMovable(artifact: ArtifactRecord, targetProjectId: string): void {
+    const held = this.#database
+      .prepare(
+        `SELECT 1 AS present FROM comment_threads thread
+         JOIN agent_dispatches dispatch ON dispatch.id = thread.dispatch_id
+         WHERE thread.artifact_id = ? AND dispatch.state IN ${activeDispatchStatesSql}
+         LIMIT 1`,
+      )
+      .get(artifact.id);
+    if (held !== undefined) throw heldByAgent();
+    const mirrored = this.#database
+      .prepare(
+        `SELECT 1 AS present FROM git_history_project_settings
+         WHERE enabled = 1 AND project_id IN (?, ?)
+         UNION ALL
+         SELECT 1 FROM git_history_repositories
+         WHERE artifact_id = ? AND status <> 'deleted'
+         UNION ALL
+         SELECT 1 FROM git_history_jobs WHERE artifact_id = ? AND state <> 'done'
+         LIMIT 1`,
+      )
+      .get(artifact.projectId, targetProjectId, artifact.id, artifact.id);
+    if (mirrored !== undefined) throw coveredByGitHistory();
+  }
+
   revokeArtifactAccess(command: RevokeArtifactAccess): Promise<ArtifactGrantChange> {
     return Promise.resolve().then(() =>
       this.#transaction(() => {
@@ -2056,7 +2188,7 @@ export class SqliteArtifactRepository implements
   }
 
   findArtifactForAdministration(
-    projectId: string,
+    projectId: string | null,
     artifactId: string,
   ): Promise<ArtifactRecord | null> {
     return Promise.resolve().then(() =>
@@ -2176,6 +2308,7 @@ export class SqliteArtifactRepository implements
               owner_principal_id AS ownerPrincipalId,
               current_version_id AS currentVersionId,
               created_at AS createdAt,
+              archived_at AS archivedAt,
               deleted_at AS deletedAt,
               (
                 SELECT COUNT(*) FROM comment_threads
@@ -2195,6 +2328,7 @@ export class SqliteArtifactRepository implements
             FROM artifacts
             WHERE project_id = ?
               AND deleted_at IS NULL
+              ${command.archived === "include" ? "" : "AND archived_at IS NULL"}
               AND ${restrictedScopeSql("artifacts")}
               AND (? IS NULL OR id IN (SELECT value FROM json_each(?)))
               AND (
@@ -2248,6 +2382,7 @@ export class SqliteArtifactRepository implements
           `SELECT
             id,
             search_name AS normalizedName,
+            archived_at AS archivedAt,
             ${accessSettingSql()} AS accessSetting,
             owner_principal_id AS ownerPrincipalId,
             created_at AS createdAt,
@@ -2293,6 +2428,7 @@ export class SqliteArtifactRepository implements
             artifact.owner_principal_id AS ownerPrincipalId,
             artifact.current_version_id AS currentVersionId,
             artifact.created_at AS artifactCreatedAt,
+            artifact.archived_at AS artifactArchivedAt,
             artifact.deleted_at AS artifactDeletedAt,
             project.installation_id AS installationId,
             project.name AS projectName,
@@ -2335,6 +2471,7 @@ export class SqliteArtifactRepository implements
         reviewMode: row.reviewMode,
         createdAt: row.artifactCreatedAt,
         currentVersionId: row.currentVersionId,
+        archivedAt: row.artifactArchivedAt,
         deletedAt: row.artifactDeletedAt,
         id: row.artifactId,
         name: row.artifactName,
@@ -3056,6 +3193,7 @@ export class SqliteArtifactRepository implements
           owner_principal_id AS ownerPrincipalId,
           current_version_id AS currentVersionId,
           created_at AS createdAt,
+          archived_at AS archivedAt,
           deleted_at AS deletedAt
          FROM artifacts
          WHERE project_id = ? AND id = ? AND deleted_at IS NULL`,
@@ -3066,7 +3204,7 @@ export class SqliteArtifactRepository implements
   }
 
   #readArtifactIncludingDeletedOrNull(
-    projectId: string,
+    projectId: string | null,
     artifactId: string,
   ): ArtifactRecord | null {
     const row = this.#database
@@ -3080,11 +3218,12 @@ export class SqliteArtifactRepository implements
           owner_principal_id AS ownerPrincipalId,
           current_version_id AS currentVersionId,
           created_at AS createdAt,
+          archived_at AS archivedAt,
           deleted_at AS deletedAt
          FROM artifacts
-         WHERE project_id = ? AND id = ?`,
+         WHERE (? IS NULL OR project_id = ?) AND id = ?`,
       )
-      .get(projectId, artifactId);
+      .get(projectId, projectId, artifactId);
     const artifact = artifactRowSchema.nullable().parse(row ?? null);
     return artifact === null ? null : this.#withTagsAndGrants(artifact);
   }
@@ -5443,6 +5582,8 @@ export class SqliteArtifactRepository implements
     this.#addStagedUploadGrantIfMissing();
     this.#addArtifactOwnerIfMissing();
     this.#addArtifactGrantsIfMissing();
+    this.#addArtifactArchiveIfMissing();
+    this.#allowArtifactMoves();
     this.#database.exec(`
       CREATE INDEX IF NOT EXISTS projects_active_created
         ON projects (archived_at, created_at, id);
@@ -5512,6 +5653,58 @@ export class SqliteArtifactRepository implements
         )
         .run(artifact.projectId, artifact.id, principalId);
     }
+  }
+
+  /** Record when an artifact was archived; null while it is listed. */
+  #addArtifactArchiveIfMissing(): void {
+    if (!this.#tableColumns("artifacts").includes("archived_at")) {
+      this.#database.exec("ALTER TABLE artifacts ADD COLUMN archived_at TEXT");
+    }
+  }
+
+  /**
+   * Let an artifact change projects together with its records. The earlier
+   * triggers refused any change; these let a row follow its artifact and
+   * nothing else, so a half-made move still cannot be saved.
+   */
+  #allowArtifactMoves(): void {
+    const followers = {
+      actions: "actions",
+      content_bootstrap: "content_bootstraps",
+      content_session: "content_sessions",
+      idempotency: "idempotency_records",
+      versions: "versions",
+    } as const;
+    this.#transaction(() => {
+      this.#database.exec(`
+        DROP TRIGGER IF EXISTS artifacts_project_update;
+        CREATE TRIGGER IF NOT EXISTS artifacts_project_move
+        BEFORE UPDATE OF project_id ON artifacts
+        WHEN NEW.project_id <> OLD.project_id AND NOT EXISTS (
+          SELECT 1 FROM projects target
+          JOIN projects source ON source.installation_id = target.installation_id
+          WHERE target.id = NEW.project_id AND source.id = OLD.project_id
+            AND target.archived_at IS NULL
+        )
+        BEGIN
+          SELECT RAISE(ABORT, 'artifact project cannot receive it');
+        END;
+      `);
+      for (const [name, table] of Object.entries(followers)) {
+        this.#database.exec(`
+          DROP TRIGGER IF EXISTS ${name}_project_update;
+          CREATE TRIGGER IF NOT EXISTS ${name}_project_follow
+          BEFORE UPDATE OF project_id ON ${table}
+          WHEN NEW.project_id <> OLD.project_id AND NOT EXISTS (
+            SELECT 1 FROM artifacts
+            WHERE id = NEW.artifact_id AND project_id = NEW.project_id
+          )
+          BEGIN
+            SELECT RAISE(ABORT, 'record cannot leave its artifact');
+          END;
+        `);
+      }
+    });
   }
 
   /** Keep the members each restricted artifact is shared with. */
@@ -6301,6 +6494,7 @@ export class SqliteArtifactRepository implements
           a.owner_principal_id AS ownerPrincipalId,
           a.current_version_id AS currentVersionId,
           a.created_at AS artifactCreatedAt,
+          a.archived_at AS artifactArchivedAt,
           a.deleted_at AS artifactDeletedAt,
           v.id AS versionId,
           v.number AS versionNumber,
@@ -6321,6 +6515,7 @@ export class SqliteArtifactRepository implements
       reviewMode: parsed.reviewMode,
       createdAt: parsed.artifactCreatedAt,
       currentVersionId: parsed.currentVersionId,
+      archivedAt: parsed.artifactArchivedAt,
       deletedAt: parsed.artifactDeletedAt,
       id: parsed.artifactId,
       name: parsed.artifactName,

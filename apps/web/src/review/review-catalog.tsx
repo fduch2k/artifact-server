@@ -1,11 +1,14 @@
 import {Comment01Icon} from "@hugeicons/core-free-icons";
 import {HugeiconsIcon} from "@hugeicons/react";
-import {useLayoutEffect, useRef} from "react";
+import {useEffect, useLayoutEffect, useRef, useState} from "react";
 
-import {catalogSorts, type ArtifactDetails, type CatalogSort, type PrincipalAttribution} from "@/api/client";
+import {
+  catalogSorts, type Artifact, type ArtifactDetails, type CatalogSort, type PrincipalAttribution, type Project,
+} from "@/api/client";
 import {accessSettingLabel, formatTimestamp} from "@/lib/presentation";
 import {highlightParts} from "./catalog-criteria.ts";
 import {CatalogQueryField, Highlighted} from "./review-catalog-query.tsx";
+import {MoveArtifacts} from "./review-organize.tsx";
 import type {ArtifactCatalog} from "./use-artifact-catalog.ts";
 
 const catalogDate = new Intl.DateTimeFormat(undefined, {day: "numeric", month: "short"});
@@ -23,20 +26,36 @@ const accessPills = {
 const cardTagLimit = 3;
 /** Tags up to this many characters are never cut on a card. */
 const shortTagLength = 8;
+/** Artifacts the server moves in one request. */
+const moveLimit = 100;
 
 export function CatalogBrowser({
-  catalog, details, onSelect, onReveal, selectedArtifactId, versionCount, viewerPrincipalId,
+  canOrganize, catalog, details, onMoved, onSelect, onReveal, projects, selectedArtifactId, versionCount,
+  viewerPrincipalId,
 }: {
+  /** Whether the viewer may move this artifact; the server decides in the end. */
+  readonly canOrganize: (artifact: Artifact) => boolean;
   readonly catalog: ArtifactCatalog;
   readonly details: ArtifactDetails | null;
   readonly onSelect: (id: string, version: string) => void;
+  readonly onMoved: (moved: readonly Artifact[]) => void;
   readonly onReveal: () => void;
+  readonly projects: readonly Project[];
   readonly selectedArtifactId: string | null;
   readonly versionCount: number;
   readonly viewerPrincipalId: string;
 }) {
   const {answer, constrained, criteria, error, items, loading, nextCursor, scrollTop, searchInput} = catalog;
   const pinned = !constrained && details !== null && !items.some(({artifact}) => artifact.id === details.artifact.id);
+  const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
+  const picking = picked !== null;
+  const movable = items.map(({artifact}) => artifact).filter(canOrganize);
+  const pickedArtifacts = movable.filter(({id}) => picked?.has(id) ?? false);
+  const canPick = movable.length > 0 && projects.filter((project) => project.archivedAt === null).length > 1;
+  useEffect(() => {
+    // What is no longer on screen must not move along unseen.
+    setPicked(null);
+  }, [criteria]);
   const list = useRef<HTMLDivElement>(null);
   const nextFocus = useRef<number | null>(null);
   const pagination = useRef<HTMLButtonElement>(null);
@@ -75,6 +94,11 @@ export function CatalogBrowser({
           {constrained ? (
             <button className="as-catalog-summary__clear" onClick={reset} type="button">Clear</button>
           ) : null}
+          {picking || !canPick ? null : (
+            <button className="as-catalog-summary__clear" onClick={() => setPicked(new Set())} type="button">
+              Select
+            </button>
+          )}
           <select
             aria-label="Sort artifacts"
             onChange={(event) => {
@@ -101,7 +125,9 @@ export function CatalogBrowser({
                 catalog={catalog}
                 commentCount={null}
                 onClick={onReveal}
+                onPick={null}
                 owner={details.owner}
+                picked={false}
                 selected
                 updatedAt={details.current.version.createdAt}
                 versionCount={versionCount}
@@ -131,7 +157,13 @@ export function CatalogBrowser({
               commentCount={commentCount}
               key={artifact.id}
               onClick={() => onSelect(artifact.id, artifact.currentVersionId)}
+              onPick={picking && canOrganize(artifact) ? () => {
+                const next = new Set(picked);
+                if (!next.delete(artifact.id)) next.add(artifact.id);
+                setPicked(next);
+              } : null}
               owner={owner}
+              picked={picked?.has(artifact.id) ?? false}
               selected={artifact.id === selectedArtifactId}
               updatedAt={updatedAt}
               versionCount={total}
@@ -139,6 +171,29 @@ export function CatalogBrowser({
             />
           ))}
         </div>
+        {picking ? (
+          <div aria-label="Selected artifacts" className="as-catalog-picked" role="group">
+            <span role="status">{pickedArtifacts.length} selected</span>
+            <button
+              className="as-catalog-summary__clear"
+              onClick={() => setPicked(new Set(movable.slice(0, moveLimit).map(({id}) => id)))}
+              type="button"
+            >
+              Select loaded
+            </button>
+            <MoveArtifacts
+              artifacts={pickedArtifacts.slice(0, moveLimit)}
+              className="as-button as-button--secondary"
+              label="Move…"
+              onMoved={(moved) => {
+                setPicked(null);
+                onMoved(moved);
+              }}
+              projects={projects}
+            />
+            <button className="as-button" onClick={() => setPicked(null)} type="button">Cancel</button>
+          </div>
+        ) : null}
         {!more && error === null ? null : (
           <div className="as-catalog-pagination">
             {error === null ? null : (
@@ -174,13 +229,16 @@ export function CatalogBrowser({
  * so the tags on top of it can be buttons of their own.
  */
 function CatalogRow({
-  artifact, catalog, commentCount, onClick, owner, selected, updatedAt, versionCount, viewerPrincipalId,
+  artifact, catalog, commentCount, onClick, onPick, owner, picked, selected, updatedAt, versionCount, viewerPrincipalId,
 }: {
   readonly artifact: ArtifactDetails["artifact"];
   readonly catalog: ArtifactCatalog;
   readonly commentCount: number | null;
   readonly onClick: () => void;
+  /** While several artifacts are being selected, ticks this one. */
+  readonly onPick: (() => void) | null;
   readonly owner: PrincipalAttribution | null;
+  readonly picked: boolean;
   readonly selected: boolean;
   readonly updatedAt: string;
   readonly versionCount: number;
@@ -210,16 +268,25 @@ function CatalogRow({
       <button
         aria-current={selected ? "true" : undefined}
         aria-label={[
-          artifact.name, access, ownerName === null ? null : `owner ${ownerName}`, versionLabel, discussionLabel,
+          artifact.name, artifact.archivedAt === null ? null : "archived", access, ownerName === null ? null : `owner ${ownerName}`, versionLabel, discussionLabel,
         ].filter((part) => part !== null).join(" · ")}
         className="as-artifact-card__open"
         onClick={onClick}
         title={artifact.name}
         type="button"
       />
-      <span aria-hidden="true" className="as-artifact-card__title-row">
-        <strong><Highlighted text={criteria.text} value={artifact.name} /></strong>
-        <span className="as-pill" data-access={artifact.accessSetting}>{accessPills[artifact.accessSetting]}</span>
+      <span className="as-artifact-card__title-row">
+        {onPick === null ? null : (
+          <input
+            aria-label={`Select ${artifact.name}`}
+            checked={picked}
+            onChange={onPick}
+            type="checkbox"
+          />
+        )}
+        <strong aria-hidden="true"><Highlighted text={criteria.text} value={artifact.name} /></strong>
+        {artifact.archivedAt === null ? null : <span aria-hidden="true" className="as-pill">archived</span>}
+        <span aria-hidden="true" className="as-pill" data-access={artifact.accessSetting}>{accessPills[artifact.accessSetting]}</span>
       </span>
       {tags.length === 0 ? null : (
         <span className="as-artifact-card__tags">

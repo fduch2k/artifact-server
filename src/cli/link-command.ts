@@ -63,7 +63,7 @@ export function configureLinkCommand(
       "Link one file on this machine as an artifact that tracks the file.",
     )
     .argument("<path>", "file on this machine to link")
-    .addOption(new Option("--project <id>", "project ID; optional when one active project exists"))
+    .addOption(new Option("--project <id>", "project ID; the default project when omitted"))
     .addOption(new Option("--name <name>", "name for the linked artifact"))
     .addOption(
       new Option("--server <origin>", "Artifact Server origin")

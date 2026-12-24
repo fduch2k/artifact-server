@@ -127,14 +127,10 @@ describe("project-scoped artifacts", () => {
       isolatedBytes,
     )).status).toBe(200);
 
-    const ambiguous = await apiFetch("/api/v1/artifacts");
-    expect(ambiguous.status).toBe(409);
-    await expect(ambiguous.json()).resolves.toMatchObject({
-      error: {
-        code: "PROJECT_SELECTION_REQUIRED",
-        message: expect.stringContaining(`Product launch (${created.id})`),
-      },
-    });
+    // Without a project a list reads the default one (PRJ-101).
+    const omitted = await apiFetch("/api/v1/artifacts");
+    expect(artifactListSchema.parse(await omitted.json()).artifacts.map(({artifact}) => artifact))
+      .toEqual([{id: defaultArtifact.body.artifact.id, projectId: defaultProjectId}]);
 
     const projectArtifact = await publishNew(server, installation, {
       accessSetting: "account_required",

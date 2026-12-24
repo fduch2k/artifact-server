@@ -89,6 +89,7 @@ import {
   AgentDispatchNotFound,
   AgentNotFound,
   ArtifactNotFound,
+  ArtifactMoveRefused,
   ArtifactMutationConflict,
   ArtifactRepositoryFailure,
   AuthenticationRequired,
@@ -594,6 +595,25 @@ export function createApplicationLayer(
             cause instanceof ArtifactNotFound || cause instanceof IdempotencyConflict
               ? cause
               : repositoryFailure("revokeArtifactAccess", cause),
+        }),
+      setArtifactArchived: (command) =>
+        Effect.tryPromise({
+          try: () => adapters.repository.setArtifactArchived(command),
+          catch: (cause) =>
+            cause instanceof ArtifactNotFound || cause instanceof IdempotencyConflict
+              ? cause
+              : repositoryFailure("setArtifactArchived", cause),
+        }),
+      moveArtifact: (command) =>
+        Effect.tryPromise({
+          try: () => adapters.repository.moveArtifact(command),
+          catch: (cause) =>
+            cause instanceof ArtifactMoveRefused ||
+              cause instanceof ArtifactMutationConflict ||
+              cause instanceof ArtifactNotFound ||
+              cause instanceof IdempotencyConflict || cause instanceof ProjectArchived
+              ? cause
+              : repositoryFailure("moveArtifact", cause),
         }),
       listArtifactGrants: (projectId, artifactId) =>
         Effect.tryPromise({

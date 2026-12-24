@@ -183,8 +183,8 @@ export function useArtifactCatalog(
       ? {...item, artifact}
       : item));
   };
-  const removeArtifact = (id: string): void => {
-    setItems((current) => current.filter(({artifact}) => artifact.id !== id));
+  const removeArtifacts = (ids: ReadonlySet<string>): void => {
+    setItems((current) => current.filter(({artifact}) => !ids.has(artifact.id)));
     void loadArtifacts(null);
   };
   return {
@@ -205,7 +205,8 @@ export function useArtifactCatalog(
     query,
     refresh: refreshArtifacts,
     refreshState: catalogRefreshState,
-    removeArtifact,
+    removeArtifact: (id: string) => removeArtifacts(new Set([id])),
+    removeArtifacts,
     removeProperty: (property: CatalogProperty) => setProperties((current) =>
       current.filter((item) => item !== property)),
     removeTag: (tag: string) => setTags((current) => current.filter((item) => item !== tag)),
