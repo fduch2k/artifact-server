@@ -423,6 +423,62 @@ requirements:
     depends_on: [ART-002, VIS-001]
     evidence: []
 
+  - id: ART-113
+    kind: behavior
+    behavior: One catalog query finds artifacts whose name and tags contain, in any order, a word starting with each typed word; an exact issue key leads, results are ordered by the newest saved version by default, and HTTP and MCP answer alike.
+    owner: artifact-core
+    source: {file: decisions/0148-catalog-search.md, anchor: decision}
+    acceptance:
+      behavior: {id: ART-113-B, description: "Publish artifacts with Latin and Cyrillic names and tags and find them by word beginnings in any order, through a tag with an underscore, and by an exact issue key that leads a longer key; publish a new version and page one by one through the updated and the newest order; ask artifact_list the same question."}
+      failure: {id: ART-113-F, description: "A fragment inside a word, one unmatched word among matched ones, and text that is only in the page find nothing; punctuation filters nothing; a cursor of another list, a broken cursor, an oversized query, and unknown parameters answer 422, and an anonymous request 401."}
+    deployments: *all
+    status: implementing
+    proof_gap: ART-113-B and ART-113-F run against the local SQLite server; the D1 and Postgres runtime tests run the same query on those stores. No deployment evidence is recorded.
+    depends_on: [ART-009]
+    evidence: []
+
+  - id: ART-114
+    kind: behavior
+    behavior: Selected catalog tags join with AND, and the server counts, over the whole result and only over artifacts the reader may see, what each further tag, "mine", "public", and "commented" would leave.
+    owner: artifact-core
+    source: {file: decisions/0148-catalog-search.md, anchor: decision}
+    acceptance:
+      behavior: {id: ART-114-B, description: "Counts cover every match rather than one page; two selected tags return only artifacts with both; tags that would not narrow the result, single-use tags, and issue keys are not offered until typed; tags matching a typed word are counted without it and name the word they replace; mine and public combine."}
+      failure: {id: ART-114-F, description: "For a member who may not see restricted artifacts, their names, tags, and counts appear in no answer; a grant makes one appear and deleting it removes it."}
+    deployments: *all
+    status: implementing
+    proof_gap: ART-114-B and ART-114-F run against the local SQLite server; the D1 and Postgres runtime tests run the same query on those stores. No deployment evidence is recorded.
+    depends_on: [VIS-002, ART-113]
+    evidence: []
+
+  - id: ART-115
+    kind: behavior
+    behavior: Review narrows the catalog through one field that takes words and tags, keeps the question in the address so a reload or a sent link brings the same list back, and never changes the open artifact, version, or file by narrowing.
+    owner: web-application
+    source: {file: decisions/0148-catalog-search.md, anchor: decision}
+    acceptance:
+      behavior: {id: ART-115-B, description: "Type two word beginnings, replace one with the tag it matches, add a second tag from a card, and get the one artifact with both; reload the address and get the same list beside the same open preview; Backspace removes the last tag, Clear removes everything, and the field, choices, and cards pass WCAG A and AA checks."}
+      failure: {id: ART-115-F, description: "A search without matches says what it covers and offers a way back, markup in a name stays text when highlighted, and an address with unknown order or properties and more tags than allowed opens a usable catalog."}
+    deployments: *all
+    status: implementing
+    proof_gap: ART-115-B and ART-115-F drive the production Review build over a real local server and SQLite in headless Chromium. Firefox, WebKit, and deployment-specific evidence are not recorded.
+    depends_on: [ART-113, ART-114, CMT-015]
+    evidence: []
+
+  - id: ART-116
+    kind: behavior
+    behavior: Every card in the Review catalog names the artifact's owner to anyone who may see the artifact, and "mine" lists only artifacts the viewer owns.
+    owner: web-application
+    source: {file: decisions/0148-catalog-search.md, anchor: decision}
+    acceptance:
+      behavior: {id: ART-116-B, description: "A member sees their own artifacts marked as theirs, another member's by that member's name, and a service key's by its label, on the card and in its accessible name."}
+      failure: {id: ART-116-F, description: "Mine leaves out the artifacts of another member and of a service key, also together with a tag, and removing it brings them back."}
+    deployments: *all
+    status: implementing
+    proof_gap: ART-116-B and ART-116-F drive the production Review build over a real local server and SQLite in headless Chromium. Firefox, WebKit, and deployment-specific evidence are not recorded.
+    depends_on: [ART-112, ART-114]
+    evidence: []
+
   - id: ART-012
     kind: behavior
     behavior: Each artifact has an Annotate or Interact default Review mode, initialized to Annotate for legacy artifacts and mutable without changing any immutable version or file bytes.

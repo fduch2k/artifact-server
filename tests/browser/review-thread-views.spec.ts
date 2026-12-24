@@ -126,7 +126,7 @@ test.describe("Review thread views", () => {
       expect(await owner.listThreadIds(published)).toEqual([neverSent.id]);
 
       const page = await openComments(fixture, published.artifact.id, published.version.id);
-      await expect(page.locator(".as-artifact-card[aria-current='true']"))
+      await expect(page.locator(".as-artifact-card__open[aria-current='true']"))
         .toHaveAccessibleName(/4 comments across versions/u);
 
       await expect(cards(page)).toHaveCount(1);
@@ -162,7 +162,7 @@ test.describe("Review thread views", () => {
         .toBeVisible();
       await filter(page).selectOption("all");
       await expect(cards(page)).toHaveCount(4);
-      await expect(page.locator(".as-artifact-card[aria-current='true']"))
+      await expect(page.locator(".as-artifact-card__open[aria-current='true']"))
         .toHaveAccessibleName(/4 comments across versions/u);
     } finally {
       await stopBrowserFixture(fixture);

@@ -157,6 +157,8 @@ export interface ArtifactActionRecord {
 /** One active artifact with exact aggregate data needed by list surfaces. */
 export interface ArtifactListItem extends ArtifactRecord {
   readonly commentCount: number;
+  /** When the newest version was saved. */
+  readonly updatedAt: string;
   readonly versionCount: number;
 }
 

@@ -26,6 +26,7 @@ import type {
   BindExternalIdentityRecord,
   BootstrapManagedApiKeyRepository,
   CreateApplicationSessionRecord,
+  PrincipalNames,
 } from "../core/identity-ports.js";
 
 const membershipRoleSchema = z.enum([
@@ -53,6 +54,7 @@ const principalCapabilitySchema = z.enum([
   principalCapabilities.readArtifacts,
   principalCapabilities.writeComments,
 ]);
+const serviceKeyNameRowSchema = z.object({name: z.string(), principalId: z.string()});
 const memberRowSchema = z.object({
   createdAt: z.string(),
   displayName: z.string(),
@@ -163,6 +165,37 @@ export class SqliteIdentityRepository implements BootstrapManagedApiKeyRepositor
     const member = await this.findMember(command.installationId, command.id);
     if (member === null) throw new Error("The admitted member was not persisted.");
     return member;
+  }
+
+  async findPrincipalNames(
+    installationId: string,
+    principalIds: readonly string[],
+  ): Promise<PrincipalNames> {
+    const ids = JSON.stringify(principalIds);
+    const members = this.#database.prepare(`
+      SELECT
+        id,
+        installation_id AS installationId,
+        email,
+        display_name AS displayName,
+        role,
+        status,
+        created_at AS createdAt,
+        updated_at AS updatedAt
+      FROM installation_members
+      WHERE +installation_id = ? AND id IN (SELECT value FROM json_each(?))
+    `).all(installationId, ids);
+    const serviceKeys = this.#database.prepare(`
+      SELECT name, principal_id AS principalId
+      FROM managed_api_keys
+      WHERE installation_id = ? AND principal_kind = 'service'
+        AND principal_id IN (SELECT value FROM json_each(?))
+      ORDER BY created_at DESC, id DESC
+    `).all(installationId, ids);
+    return {
+      members: members.map((row) => memberRowSchema.parse(row)),
+      serviceKeys: z.array(serviceKeyNameRowSchema).parse(serviceKeys),
+    };
   }
 
   async listMembers(installationId: string): Promise<readonly InstallationMember[]> {

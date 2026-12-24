@@ -265,6 +265,17 @@ describe("who stands behind comments, sends, owners, and publishers", () => {
     )).json());
     expect(page.artifacts.find((item) => item.artifact.id === draft.artifact.id)?.owner)
       .toEqual(adaMember);
+
+    // A new name shows on the very next read.
+    expect((await browser(administrator, "PATCH", `/api/v1/members/${ada.id}`, {
+      displayName: "Ada King",
+    })).status).toBe(200);
+    const renamed = artifactDetailsSchema.parse(await (await browser(
+      ben,
+      "GET",
+      `/api/v1/artifacts/${draft.artifact.id}?projectId=${draft.artifact.projectId}`,
+    )).json());
+    expect(renamed.owner).toMatchObject({displayName: "Ada King", label: "Ada King"});
   });
 
   test("ART-112-F: owners that are not active members read as labels, never as raw ids", async () => {

@@ -607,6 +607,11 @@ export function createApplicationLayer(
           try: () => adapters.repository.listArtifacts(command),
           catch: (cause) => repositoryFailure("listArtifacts", cause),
         }),
+      listCatalogEntries: (command) =>
+        Effect.tryPromise({
+          try: () => adapters.repository.listCatalogEntries(command),
+          catch: (cause) => repositoryFailure("listCatalogEntries", cause),
+        }),
       restoreVersion: (command) =>
         Effect.tryPromise({
           try: () => adapters.repository.restoreVersion(command),
@@ -958,6 +963,10 @@ export function createApplicationLayer(
             requestTime,
           ),
         ),
+      findPrincipalNames: (installationId, principalIds) => identityEffect(
+        "findPrincipalNames",
+        () => identityRepository.findPrincipalNames(installationId, principalIds),
+      ),
       hasMembers: (installationId) => identityEffect(
         "hasMembers",
         () => identityRepository.hasMembers(installationId),

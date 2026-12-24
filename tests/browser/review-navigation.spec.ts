@@ -174,11 +174,11 @@ test("CMT-015-B CMT-015-F: touch and keyboard reach every tablet control, dismis
     await page.setViewportSize({width: 390, height: 844});
     const open = page.getByRole("button", {name: "Open artifact catalog"});
     await open.tap();
-    const filter = page.getByRole("button", {name: /Filter artifacts/u});
-    await filter.click();
-    await expect(page.getByRole("radio", {name: "With comments"})).toBeVisible();
+    const search = page.getByRole("searchbox", {name: "Search artifacts"});
+    await search.fill("north");
     await page.keyboard.press("Escape");
-    await expect(filter).toBeFocused();
+    await expect(search).toHaveValue("");
+    await expect(search).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(open).toBeFocused();
     await expect(field).toHaveValue("Unsubmitted page state");

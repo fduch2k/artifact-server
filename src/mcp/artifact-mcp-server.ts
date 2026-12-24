@@ -44,6 +44,7 @@ import {
   maximumGitCloneCredentialTtlSeconds,
 } from "../application/git-history-access.js";
 import {StagedUploadService} from "../application/staged-upload.js";
+import {catalogProperties, catalogSorts} from "../core/catalog-search.js";
 import {
   accessSettings,
   agentDispatchStates,
@@ -867,12 +868,16 @@ export function createArtifactMcpServer(
     {
       title: "List artifacts",
       description:
-        "Find artifacts visible to the caller. Use tag for exact normalized-tag filtering and nextCursor to continue a large result set.",
+        "Find artifacts visible to the caller. Every word of query must start a word of the name or of a tag; page contents are not searched. Every tag in tags must be on the artifact, and has keeps only the caller's own (mine), publicly linked (public), or commented artifacts. tagChoices lists existing tags with the number of artifacts each would leave: reuse them instead of inventing new ones. Use nextCursor to continue a large result set.",
       inputSchema: z.object({
         cursor: z.string().max(1_024).nullable().default(null),
+        has: z.array(z.enum(catalogProperties)).max(catalogProperties.length).default([]),
         limit: z.number().int().min(1).max(maximumListedArtifacts).default(50),
         projectId: optionalProjectIdSchema,
+        query: z.string().max(200).default(""),
+        sort: z.enum(catalogSorts).default("newest"),
         tag: tagSchema.nullable().default(null),
+        tags: z.array(tagSchema).max(19).default([]),
       }).strict(),
       outputSchema: z.object({
         artifacts: z.array(z.object({
@@ -884,23 +889,31 @@ export function createArtifactMcpServer(
           name: z.string(),
           projectId: z.string(),
           tags: z.array(z.string()),
+          updatedAt: z.string(),
           versionCount: z.number().int().positive(),
         })),
         nextCursor: z.string().nullable(),
+        tagChoices: z.array(z.object({
+          count: z.number().int().positive(),
+          tag: z.string(),
+        }).strict()),
+        total: z.number().int().nonnegative(),
       }),
       annotations: readOnlyAnnotations,
     },
-    async ({cursor, limit, projectId, tag}) => toolResult(async () => {
+    async ({cursor, has, limit, projectId, query, sort, tag, tags}) => toolResult(async () => {
       const page = await runMcpApplicationEffect(
         dependencies,
         ArtifactManagementService.use((management) =>
-          management.listArtifacts({
+          management.searchCatalog({
             cursor: decodePageCursor(cursor),
             limit,
             principal: identity.principal,
             projectId,
-            search: null,
-            tags: tag === null ? [] : [tag],
+            properties: has,
+            sort,
+            tags: tag === null ? tags : [...tags, tag],
+            text: query,
           })
         ),
       );
@@ -914,9 +927,12 @@ export function createArtifactMcpServer(
           name: artifact.name,
           projectId: artifact.projectId,
           tags: [...artifact.tags],
+          updatedAt: artifact.updatedAt,
           versionCount: artifact.versionCount,
         })),
         nextCursor: encodePageCursor(page.nextCursor),
+        tagChoices: page.catalog.tagChoices.map(({count, tag: name}) => ({count, tag: name})),
+        total: page.catalog.total,
       };
     }),
   );
@@ -2865,15 +2881,17 @@ function encodePageCursor(cursor: {readonly createdAt: string; readonly id: stri
     : Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
 }
 
-function decodePageCursor(token: string | null): {readonly createdAt: string; readonly id: string} | null {
+function decodePageCursor(token: string | null): PageCursor | null {
   if (token === null) return null;
   try {
-    return z.object({
+    const {createdAt, id, rank} = z.object({
       createdAt: z.string().min(1).max(100),
       id: z.string().min(1).max(200),
+      rank: z.number().int().nonnegative().optional(),
     }).strict().parse(
       JSON.parse(Buffer.from(token, "base64url").toString("utf8")),
     );
+    return rank === undefined ? {createdAt, id} : {createdAt, id, rank};
   } catch {
     throw new InvalidPagination({
       message: "The artifact page cursor is invalid.",

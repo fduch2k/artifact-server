@@ -50,6 +50,7 @@ const principalCapabilitySchema = z.enum([
   principalCapabilities.readArtifacts,
   principalCapabilities.writeComments,
 ]);
+const serviceKeyNameRowSchema = z.object({name: z.string(), principalId: z.string()});
 const memberRowSchema = z.object({
   createdAt: z.string(),
   displayName: z.string(),
@@ -498,6 +499,25 @@ export function createD1IdentityRepository(
       return result.results.map((row) => withoutSecretDigest(parseApiKey(row)));
     },
 
+    findPrincipalNames: async (installationId, principalIds) => {
+      const ids = JSON.stringify(principalIds);
+      const [members, serviceKeys] = await Promise.all([
+        database.prepare(`${memberSelect}
+          WHERE +installation_id = ? AND id IN (SELECT value FROM json_each(?))
+        `).bind(installationId, ids).all<z.input<typeof memberRowSchema>>(),
+        database.prepare(`
+          SELECT name, principal_id AS principalId
+          FROM managed_api_keys
+          WHERE installation_id = ? AND principal_kind = 'service'
+            AND principal_id IN (SELECT value FROM json_each(?))
+          ORDER BY created_at DESC, id DESC
+        `).bind(installationId, ids).all<z.input<typeof serviceKeyNameRowSchema>>(),
+      ]);
+      return {
+        members: members.results.map((row) => memberRowSchema.parse(row)),
+        serviceKeys: serviceKeys.results.map((row) => serviceKeyNameRowSchema.parse(row)),
+      };
+    },
     listMembers: async (installationId) => {
       const result = await database.prepare(`${memberSelect}
         WHERE installation_id = ? ORDER BY created_at ASC, id ASC

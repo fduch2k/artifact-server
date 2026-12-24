@@ -2596,6 +2596,36 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
         .toEqual(["Kept page", "Shared page"]);
       expect(await listedFor({kind: "all"})).toEqual(["Kept page", "Shared page"]);
 
+      // ART-113, ART-114: a catalog search looks through the same artifacts.
+      const searchedBy = async (
+        restrictedScope: Parameters<typeof repository.listCatalogEntries>[0]["restrictedScope"],
+      ) => (await repository.listCatalogEntries({projectId, restrictedScope}))
+        .toSorted((left, right) => left.normalizedName < right.normalizedName ? -1 : 1);
+      expect(await searchedBy({kind: "none"})).toEqual([
+        expect.objectContaining({
+          commentCount: 0,
+          normalizedName: "shared page",
+          tags: ["external-storage-runtime"],
+          updatedAt: expect.stringMatching(/^\d{4}-/u),
+        }),
+      ]);
+      expect(await searchedBy({kind: "member", principalId: owner})).toMatchObject([
+        {accessSetting: "restricted", normalizedName: "kept page", ownerPrincipalId: owner},
+        {normalizedName: "shared page"},
+      ]);
+      expect((await repository.listArtifacts({
+        comments: "all",
+        cursor: null,
+        ids: [kept.body.artifact.id],
+        limit: 1,
+        projectId,
+        restrictedScope: {kind: "all"},
+        sort: "newest",
+        tags: [],
+      })).items).toMatchObject([
+        {id: kept.body.artifact.id, updatedAt: expect.stringMatching(/^\d{4}-/u)},
+      ]);
+
       // AUTH-133: a grant adds exactly one member to the readers, once.
       const grant = {
         artifactId: kept.body.artifact.id,

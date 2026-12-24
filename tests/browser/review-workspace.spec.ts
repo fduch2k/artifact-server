@@ -236,9 +236,9 @@ test("CMT-015-B: changes in panel visibility settle in one frame size and preser
     await page.getByRole("button", {name: "Interact mode"}).click();
     await input.fill("Preserve my edit");
     await expect(page.getByRole("tab", {name: "Comments 0"})).toHaveAttribute("aria-selected", "true");
-    await expect(frame).toHaveCSS("width", "668px");
+    await expect(frame).toHaveCSS("width", "636px");
     await page.setViewportSize({height: 900, width: 1440});
-    await expect(frame).toHaveCSS("width", "796px");
+    await expect(frame).toHaveCSS("width", "716px");
     const history = page.getByRole("tab", {name: "History"});
     await history.focus();
     await page.keyboard.press("ArrowRight");
@@ -262,14 +262,14 @@ test("CMT-015-B: changes in panel visibility settle in one frame size and preser
     await expect(frame).toHaveCSS("width", "1056px");
     await expect.poll(() => widths.evaluate((log) => log.values)).toEqual([1056]);
     await page.keyboard.press("[");
-    await expect(frame).toHaveCSS("width", "796px");
-    await expect.poll(() => widths.evaluate((log) => log.values)).toEqual([1056, 796]);
+    await expect(frame).toHaveCSS("width", "716px");
+    await expect.poll(() => widths.evaluate((log) => log.values)).toEqual([1056, 716]);
     await page.getByRole("button", {name: "Close inspector"}).click();
-    await expect(frame).toHaveCSS("width", "1148px");
-    await expect.poll(() => widths.evaluate((log) => log.values)).toEqual([1056, 796, 1148]);
+    await expect(frame).toHaveCSS("width", "1068px");
+    await expect.poll(() => widths.evaluate((log) => log.values)).toEqual([1056, 716, 1068]);
     await page.getByRole("button", {name: "Open inspector"}).click();
-    await expect(frame).toHaveCSS("width", "796px");
-    await expect.poll(() => widths.evaluate((log) => log.values)).toEqual([1056, 796, 1148, 796]);
+    await expect(frame).toHaveCSS("width", "716px");
+    await expect.poll(() => widths.evaluate((log) => log.values)).toEqual([1056, 716, 1068, 716]);
     await widths.evaluate((log) => log.observer.disconnect());
     await widths.dispose();
     await expect(input).toHaveValue("Preserve my edit");
@@ -432,10 +432,10 @@ test("CMT-015-B CMT-015-F: resetting a panel follows the responsive default with
     await expect(inspector).toHaveAttribute("aria-valuenow", "350");
     await catalog.press("Shift+Enter");
     await expect(catalog).toBeFocused();
-    await expect(catalog).toHaveAttribute("aria-valuetext", "248 pixels");
+    await expect(catalog).toHaveAttribute("aria-valuetext", "280 pixels");
     await expect(inspector).toHaveAttribute("aria-valuenow", "350");
     await page.setViewportSize({width: 1440, height: 900});
-    await expect(catalog).toHaveAttribute("aria-valuenow", "260");
+    await expect(catalog).toHaveAttribute("aria-valuenow", "340");
     await expect(inspector).toHaveAttribute("aria-valuenow", "350");
     const hit = inspector.locator(".as-panel-edge__hit");
     await hit.hover({position: {x: 5, y: 882}});
@@ -444,12 +444,12 @@ test("CMT-015-B CMT-015-F: resetting a panel follows the responsive default with
     await hit.click({modifiers: ["Shift"]});
     await expect(inspector).toHaveAttribute("aria-valuenow", "352");
     await expect(input).toHaveValue("Keep working here");
-    await expect(frame).toHaveCSS("width", "796px");
+    await expect(frame).toHaveCSS("width", "716px");
     await page.reload();
     await page.setViewportSize({width: 1280, height: 800});
-    await expect(catalog).toHaveAttribute("aria-valuenow", "248");
+    await expect(catalog).toHaveAttribute("aria-valuenow", "280");
     await expect(inspector).toHaveAttribute("aria-valuenow", "340");
-    await expect(frame).toHaveCSS("width", "668px");
+    await expect(frame).toHaveCSS("width", "636px");
   } finally {
     await stopBrowserFixture(fixture);
   }

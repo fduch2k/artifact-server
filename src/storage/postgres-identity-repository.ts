@@ -13,6 +13,7 @@ import type {
   BindExternalIdentityRecord,
   BootstrapManagedApiKeyRepository,
   CreateApplicationSessionRecord,
+  PrincipalNames,
 } from "../core/identity-ports.js";
 import {
   type ApplicationSession,
@@ -54,6 +55,7 @@ const principalCapabilitySchema = z.enum([
   principalCapabilities.readArtifacts,
   principalCapabilities.writeComments,
 ]);
+const serviceKeyNameRowSchema = z.object({name: z.string(), principalId: z.string()});
 const memberRowSchema = z.object({
   createdAt: z.string(),
   displayName: z.string(),
@@ -155,6 +157,33 @@ export class PostgresIdentityRepository implements BootstrapManagedApiKeyReposit
     const member = await this.findMember(command.installationId, command.id);
     if (member === null) throw new Error("The admitted member was not persisted.");
     return member;
+  }
+
+  async findPrincipalNames(
+    installationId: string,
+    principalIds: readonly string[],
+  ): Promise<PrincipalNames> {
+    this.#assertInstallationScope(installationId);
+    const ids = JSON.stringify(principalIds);
+    return this.#database.run(Effect.gen({self: this}, function*() {
+      const sql = yield* SqlClient;
+      const members = yield* sql.unsafe<object>(memberSelect(
+        `WHERE installation_id = $1
+          AND id IN (SELECT jsonb_array_elements_text($2::jsonb))`,
+      ), [installationId, ids]);
+      const serviceKeys = yield* sql.unsafe<object>(
+        `SELECT name, principal_id AS "principalId"
+          FROM managed_api_keys
+          WHERE installation_id = $1 AND principal_kind = 'service'
+            AND principal_id IN (SELECT jsonb_array_elements_text($2::jsonb))
+          ORDER BY created_at DESC, id DESC`,
+        [installationId, ids],
+      );
+      return {
+        members: z.array(memberRowSchema).parse(members),
+        serviceKeys: z.array(serviceKeyNameRowSchema).parse(serviceKeys),
+      };
+    }));
   }
 
   async listMembers(installationId: string): Promise<readonly InstallationMember[]> {
