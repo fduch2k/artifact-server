@@ -363,8 +363,9 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
       await database.run(Effect.gen(function*() {
         const sql = yield* SqlClient;
         yield* sql.withTransaction(Effect.gen(function*() {
-          // Migrations 16 (archive and move), 15 (grants), and 14 (owners)
+          // Migrations 17 (relations), 16 (archive and move), 15 (grants), and 14 (owners)
           // follow review mode, so roll them back first.
+          yield* sql.unsafe("DROP TABLE artifact_relations");
           yield* sql.unsafe("ALTER TABLE artifacts DROP COLUMN archived_at");
           yield* sql.unsafe(`ALTER TABLE staged_uploads
             ADD CONSTRAINT staged_uploads_project_version_fk
@@ -643,6 +644,7 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
           "ALTER TABLE artifacts DROP COLUMN review_mode",
           "ALTER TABLE artifacts DROP COLUMN project_id CASCADE",
           "ALTER TABLE login_attempts DROP COLUMN nonce",
+          "DROP TABLE artifact_relations",
           "DROP TABLE artifact_grants",
           "DROP TABLE comment_replies",
           "DROP TABLE comment_threads",
@@ -2739,6 +2741,15 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
     expect((await send("POST", `${artifactPath}/comments/${thread}/replies`, {body: "Agreed."})).status)
       .toBe(201);
 
+    // A relation reads from both sides and has one record, whoever says it.
+    const relations = async (artifactId: string) => z.object({relations: z.array(z.object({
+      artifact: z.object({name: z.string()}), relation: z.string(),
+    }))}).parse(await (await read(`/api/v1/artifacts/${artifactId}/relations`)).json())
+      .relations.map(({artifact, relation}) => `${relation} ${artifact.name}`);
+    const relation = `${artifactPath}/relations/${there.artifact.id}`;
+    await Promise.all([1, 2, 3].map(() => send("PUT", relation, {relation: "continues"})));
+    expect(await relations(there.artifact.id)).toEqual(["continued_by Here"]);
+
     expect(place.parse(await (await send("PATCH", `${artifactPath}/archived`, {archived: true})).json())
       .artifact.archivedAt).not.toBeNull();
     const listing = async (query: string) => z.object({
@@ -2758,6 +2769,11 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
     expect(place.parse(await (await read(artifactPath)).json()).artifact).toEqual({
       archivedAt: null, projectId: team,
     });
+    expect(await relations(here.artifact.id)).toEqual(["continues There"]);
+    await send("PUT", relation, {relation: "related"});
+    expect(await relations(there.artifact.id)).toEqual(["related Here"]);
+    await send("DELETE", relation, {});
+    expect(await relations(there.artifact.id)).toEqual([]);
     const comment = await (await read(`${artifactPath}/comments/${thread}`)).text();
     expect(comment).toContain("Stays with it.");
     expect(comment).toContain("Agreed.");

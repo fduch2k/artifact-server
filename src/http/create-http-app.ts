@@ -71,6 +71,7 @@ import {
   liveContentToken,
   type LiveReadGrant,
 } from "../application/linked-artifacts.js";
+import {artifactRelationKinds} from "../core/artifact-relations.js";
 import {catalogProperties, catalogSorts} from "../core/catalog-search.js";
 import {
   AuthenticationRequired,
@@ -167,6 +168,7 @@ import {
 } from "./artifact-http-links.js";
 import {
   artifactMoveResponse,
+  artifactRelationResponse,
   artifactServerFailureResponse,
   maximumMovedArtifacts,
 } from "./artifact-http-failure.js";
@@ -281,6 +283,9 @@ const changeTagsSchema = z.object({
   tags: artifactTagsSchema,
 });
 const setArchivedSchema = z.object({archived: z.boolean()}).strict();
+const setRelationSchema = z.object({
+  relation: z.enum([artifactRelationKinds.continues, artifactRelationKinds.related]),
+}).strict();
 const moveArtifactsSchema = z.object({
   artifactIds: z.array(z.string().min(1).max(200)).min(1).max(maximumMovedArtifacts),
   projectId: z.string().min(1).max(200),
@@ -2473,6 +2478,54 @@ export function createHttpApp(
     );
     return context.json({results: artifactMoveResponse(results)});
   });
+
+  app.get("/api/v1/artifacts/:artifactId/relations", async (context) => {
+    const relations = await runHttpApplicationEffect(
+      context,
+      dependencies,
+      ArtifactManagementService.use((management) =>
+        management.listRelations({
+          artifactId: context.req.param("artifactId"),
+          principal: context.get("principal"),
+          projectId: requestedProjectId(context),
+        })
+      ),
+    );
+    return context.json({
+      relations: artifactRelationResponse(relations, responseApplicationUrl(context, dependencies)),
+    });
+  });
+
+  // Saying the same thing twice changes nothing, so these need no retry key.
+  app.on(
+    ["PUT", "DELETE"],
+    "/api/v1/artifacts/:artifactId/relations/:relatedArtifactId",
+    boundedJsonBody,
+    async (context) => {
+      const kind = context.req.method === "DELETE"
+        ? null
+        : setRelationSchema.parse(await context.req.json()).relation;
+      const relations = await runHttpApplicationEffect(
+        context,
+        dependencies,
+        ArtifactManagementService.use((management) =>
+          management.setRelation({
+            artifactId: context.req.param("artifactId"),
+            kind,
+            principal: context.get("principal"),
+            projectId: requestedProjectId(context),
+            relatedArtifactId: context.req.param("relatedArtifactId"),
+          })
+        ),
+      );
+      return context.json({
+        relations: artifactRelationResponse(
+          relations,
+          responseApplicationUrl(context, dependencies),
+        ),
+      });
+    },
+  );
 
   app.get("/api/v1/artifacts/:artifactId/grants", async (context) => {
     const grants = await runHttpApplicationEffect(

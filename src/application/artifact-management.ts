@@ -31,6 +31,7 @@ import {
   type CatalogSort,
   searchCatalog,
 } from "../core/catalog-search.js";
+import type {ArtifactRelation, ArtifactRelationKind} from "../core/artifact-relations.js";
 import {
   type ArtifactNotFound,
   type ArtifactMoveRefused,
@@ -41,6 +42,7 @@ import {
   type IdempotencyConflict,
   IdentityNotFound,
   type IdentityRepositoryFailure,
+  InvalidArtifactRelation,
   type InvalidArtifactTags,
   type InvalidIdempotencyKey,
   InvalidPagination,
@@ -78,12 +80,14 @@ import type {
   DeleteArtifact,
   GrantArtifactAccess,
   ListArtifactActions,
+  ListArtifactRelations,
   ListArtifacts,
   ListCatalogEntries,
   RestoreArtifactVersion,
   MoveArtifact,
   RevokeArtifactAccess,
   SetArtifactArchived,
+  SetArtifactRelation,
   TransferArtifactOwnership,
 } from "../core/ports.js";
 
@@ -199,6 +203,13 @@ export interface SetArtifactArchivedCommand extends ReadArtifactCommand {
   readonly idempotencyKey: string;
 }
 
+/** Input for relating two artifacts, or with a null kind for separating them. */
+export interface SetArtifactRelationCommand extends ReadArtifactCommand {
+  readonly kind: ArtifactRelationKind | null;
+  /** Named by id alone; it may be in another project. */
+  readonly relatedArtifactId: string;
+}
+
 /** Input for moving artifacts, wherever they are, to one active project. */
 export interface MoveArtifactsCommand {
   readonly artifactIds: readonly string[];
@@ -312,6 +323,15 @@ export interface ArtifactManagementRepository {
     ArtifactRecord,
     ArtifactNotFound | IdempotencyConflict | ArtifactRepositoryFailure
   >;
+  readonly setArtifactRelation: (
+    command: SetArtifactRelation,
+  ) => Effect.Effect<
+    boolean,
+    ArtifactMutationConflict | ArtifactNotFound | ArtifactRepositoryFailure
+  >;
+  readonly listArtifactRelations: (
+    command: ListArtifactRelations,
+  ) => Effect.Effect<readonly ArtifactRelation[], ArtifactRepositoryFailure>;
   readonly moveArtifact: (
     command: MoveArtifact,
   ) => Effect.Effect<
@@ -354,6 +374,7 @@ export type ArtifactManagementFailure =
   | ArtifactMutationConflict
   | IdempotencyConflict
   | InvalidIdempotencyKey
+  | InvalidArtifactRelation
   | InvalidArtifactTags
   | InvalidPagination
   | AuthorizationDenied
@@ -363,6 +384,14 @@ export type ArtifactManagementFailure =
   | ProjectManagementFailure;
 
 interface ArtifactManagementOperations {
+  /** The artifact's relations to artifacts the caller may see. */
+  readonly listRelations: (
+    command: ReadArtifactCommand,
+  ) => Effect.Effect<readonly ArtifactRelation[], ArtifactManagementFailure>;
+  /** Relate two artifacts or separate them, and read what is left. */
+  readonly setRelation: (
+    command: SetArtifactRelationCommand,
+  ) => Effect.Effect<readonly ArtifactRelation[], ArtifactManagementFailure>;
   readonly setArchived: (
     command: SetArtifactArchivedCommand,
   ) => Effect.Effect<ArtifactRecord, ArtifactManagementFailure>;
@@ -966,6 +995,64 @@ function makeArtifactManagementService(
     },
   );
 
+  const listRelations = Effect.fn("ArtifactManagementService.listRelations")(
+    function*(command: ReadArtifactCommand) {
+      const project = yield* selectProject.ofArtifact(command);
+      const artifact = yield* visibility.requireArtifact(
+        command.principal,
+        project.id,
+        command.artifactId,
+      );
+      return yield* dependencies.repository.listArtifactRelations({
+        artifactId: artifact.id,
+        restrictedScope: visibility.listingScope(command.principal),
+      });
+    },
+  );
+
+  const setRelation = Effect.fn("ArtifactManagementService.setRelation")(
+    function*(command: SetArtifactRelationCommand) {
+      const project = yield* selectProject.ofArtifact(command);
+      const artifact = yield* visibility.requireArtifact(
+        command.principal,
+        project.id,
+        command.artifactId,
+      );
+      yield* authorization.requireArtifactManagement(command.principal, artifact);
+      yield* requireArtifactChangeable(command.principal, artifact);
+      if (command.relatedArtifactId === artifact.id) {
+        return yield* new InvalidArtifactRelation({
+          message: "An artifact cannot be related to itself.",
+        });
+      }
+      // Seeing the other artifact is enough, and one the caller may not see
+      // answers exactly as one that does not exist.
+      const other = {
+        artifactId: command.relatedArtifactId,
+        principal: command.principal,
+        projectId: null,
+      };
+      const relatedProject = yield* selectProject.ofArtifact(other);
+      const related = yield* visibility.requireArtifact(
+        command.principal,
+        relatedProject.id,
+        command.relatedArtifactId,
+      );
+      yield* dependencies.repository.setArtifactRelation({
+        artifactId: artifact.id,
+        authorizedByPrincipalId: command.principal.authorizedByPrincipalId,
+        createdAt: DateTime.formatIso(yield* dependencies.clock.now),
+        kind: command.kind,
+        principalId: command.principal.id,
+        relatedArtifactId: related.id,
+      });
+      return yield* dependencies.repository.listArtifactRelations({
+        artifactId: artifact.id,
+        restrictedScope: visibility.listingScope(command.principal),
+      });
+    },
+  );
+
   const listSharedMembers = Effect.fn(
     "ArtifactManagementService.listSharedMembers",
   )(function*(command: ReadArtifactCommand) {
@@ -1051,10 +1138,12 @@ function makeArtifactManagementService(
     listArtifactActions,
     listArtifacts,
     searchCatalog: searchCatalogPage,
+    listRelations,
     listSharedMembers,
     listVersions,
     moveArtifacts,
     setArchived,
+    setRelation,
     // Require a public link at write time. Keep that policy separate from the
     // caller’s input so a retry still matches its recorded digest after an upgrade.
     makePublicLinkPrivate: (command) => changeAccess(

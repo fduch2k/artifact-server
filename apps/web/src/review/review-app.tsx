@@ -1910,6 +1910,10 @@ function ArtifactReview({
                   onArchived={showArchived}
                   onCapture={captureLinkedArtifact}
                   onMoved={showMoved}
+                  onOpenArtifact={({id, projectId: artifactProjectId}) => {
+                    selectProject(artifactProjectId);
+                    selectArtifact(id);
+                  }}
                   onOpenLive={openLinkedArtifact}
                   onTagsChange={changeTags}
                   onTombstone={tombstoneArtifact}

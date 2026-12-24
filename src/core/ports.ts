@@ -1,3 +1,4 @@
+import type {ArtifactRelation, ArtifactRelationKind} from "./artifact-relations.js";
 import type {CatalogEntry} from "./catalog-search.js";
 import type {
   AccessSetting,
@@ -252,6 +253,22 @@ export interface SetArtifactArchived {
   readonly idempotencyKey: string;
   readonly principalId: string;
   readonly projectId: string;
+}
+
+/** Values used to relate two artifacts, or with a null kind to separate them. */
+export interface SetArtifactRelation {
+  readonly artifactId: string;
+  readonly authorizedByPrincipalId: string | null;
+  readonly createdAt: string;
+  readonly kind: ArtifactRelationKind | null;
+  readonly principalId: string;
+  readonly relatedArtifactId: string;
+}
+
+/** Read the relations of one artifact that lead to artifacts in scope. */
+export interface ListArtifactRelations {
+  readonly artifactId: string;
+  readonly restrictedScope: RestrictedArtifactScope;
 }
 
 /** Values used to move one artifact, with everything recorded under it, to another project. */
@@ -781,6 +798,16 @@ export interface ArtifactRepository {
    * working on, or that Git history covers, is refused.
    */
   moveArtifact(command: MoveArtifact): Promise<ArtifactRecord>;
+  /**
+   * Two artifacts have at most one relation, whichever of them it was made
+   * from. Setting another one ends the earlier; ended relations are kept with
+   * who made and who ended them. Answers whether anything changed.
+   */
+  setArtifactRelation(command: SetArtifactRelation): Promise<boolean>;
+  /** Newest relation first; a deleted or unseen artifact is left out. */
+  listArtifactRelations(
+    command: ListArtifactRelations,
+  ): Promise<readonly ArtifactRelation[]>;
   /** The members a live artifact is shared with, oldest grant first. */
   listArtifactGrants(
     projectId: string,

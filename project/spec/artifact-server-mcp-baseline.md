@@ -330,6 +330,8 @@ Start with a small, explicit tool surface:
 | `artifact_set_review_mode` | Set whether HTML Review opens the artifact in Annotate or Interact mode, without creating a version or changing saved files. |
 | `artifact_set_archived` | Take an artifact out of the default list and search, or bring it back. Links, versions, comments, and access do not change. |
 | `artifact_move` | Move up to 100 artifacts to another active project. Each one moves whole or is refused with a reason. |
+| `artifact_set_relation` | Say that an artifact continues another one or is related to it, or end the relation. |
+| `artifact_relation_list` | List the relations of an artifact to artifacts the caller may see. |
 | `artifact_version_list` | List immutable saved versions and their exact content addresses. Use `artifact_open` when a user needs an authorized browser address. |
 | `artifact_diff` | Return a bounded comparison summary and a link to the full comparison. |
 | `artifact_restore_version` | Make an existing immutable version current again. |

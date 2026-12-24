@@ -1,4 +1,5 @@
 import type {ArtifactMoveResult} from "../application/artifact-management.js";
+import type {ArtifactRelation} from "../core/artifact-relations.js";
 import {
   type ArtifactServerFailure,
   errorCodes,
@@ -51,6 +52,7 @@ export function artifactServerFailureResponse(failure: ArtifactServerFailure) {
       return {code: errorCodes.contentNotPublic, message: failure.message, status: 401};
     case "InvalidArtifactName":
     case "InvalidProjectName":
+    case "InvalidArtifactRelation":
     case "InvalidArtifactTags":
     case "InvalidIdempotencyKey":
     case "InvalidPagination":
@@ -126,6 +128,19 @@ function casesHandled(value: never): never {
 
 /** Most artifacts one move request may name. */
 export const maximumMovedArtifacts = 100;
+
+/** The relations of one artifact with the Review address of each other end. */
+export function artifactRelationResponse(
+  relations: readonly ArtifactRelation[],
+  baseUrl: string | URL,
+) {
+  return relations.map(({artifact, createdAt, relation}) => {
+    const review = new URL("/review", baseUrl);
+    review.searchParams.set("project", artifact.projectId);
+    review.searchParams.set("artifact", artifact.id);
+    return {artifact, createdAt, links: {review: review.toString()}, relation};
+  });
+}
 
 /** What became of each artifact in a move, shared by HTTP and MCP. */
 export function artifactMoveResponse(results: readonly ArtifactMoveResult[]) {

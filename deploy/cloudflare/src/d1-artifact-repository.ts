@@ -6,6 +6,15 @@ import {
   coveredByGitHistory,
   heldByAgent,
 } from "../../../src/storage/artifact-move.js";
+import {
+  activeRelationRowSchema,
+  activeRelationSql,
+  artifactRelationRowSchema,
+  endRelationSql,
+  insertRelationSql,
+  relatedArtifactsSql,
+  sameRelation,
+} from "../../../src/storage/artifact-relation-storage.js";
 
 import type {
   ListPublicLinks,
@@ -31,6 +40,7 @@ import {
   UploadNotFound,
   VersionNotFound,
 } from "../../../src/core/errors.js";
+import type {ArtifactRelation} from "../../../src/core/artifact-relations.js";
 import type {CatalogEntry} from "../../../src/core/catalog-search.js";
 import {principalKinds} from "../../../src/core/identity.js";
 import type {
@@ -125,6 +135,7 @@ import type {
   GrantArtifactAccess,
   ListAgentDispatches,
   ListArtifactActions,
+  ListArtifactRelations,
   ListArtifacts,
   ListCatalogEntries,
   ListCommentThreads,
@@ -139,6 +150,7 @@ import type {
   MoveArtifact,
   RevokeArtifactAccess,
   SetArtifactArchived,
+  SetArtifactRelation,
   SetProjectArchive,
   StagedUploadRepository,
   UpdateCommentReply,
@@ -3239,6 +3251,49 @@ export function createD1ArtifactRepository(
         ),
       ]);
       return readArtifact(command.projectId, artifact.id);
+    },
+    setArtifactRelation: async (command: SetArtifactRelation): Promise<boolean> => {
+      const {artifactId, authorizedByPrincipalId, createdAt, principalId, relatedArtifactId} =
+        command;
+      const pair = [artifactId, relatedArtifactId, artifactId, relatedArtifactId] as const;
+      const current = activeRelationRowSchema.nullable().parse(
+        await database.prepare(activeRelationSql).bind(...pair).first(),
+      );
+      if (sameRelation(current, command)) return false;
+      const end = database.prepare(endRelationSql)
+        .bind(principalId, authorizedByPrincipalId, createdAt, ...pair);
+      if (command.kind === null) {
+        await end.run();
+        return true;
+      }
+      try {
+        const [, inserted] = await database.batch([
+          end,
+          database.prepare(insertRelationSql).bind(
+            command.kind, principalId, authorizedByPrincipalId, createdAt,
+            relatedArtifactId, artifactId,
+          ),
+        ]);
+        if (inserted?.meta.changes !== 1) throw new ArtifactNotFound({message: "The artifact does not exist."});
+        return true;
+      } catch (cause) {
+        if (cause instanceof Error && /constraint|unique/iu.test(cause.message)) {
+          throw changedDuringManagement();
+        }
+        throw cause;
+      }
+    },
+    listArtifactRelations: async (
+      command: ListArtifactRelations,
+    ): Promise<readonly ArtifactRelation[]> => {
+      const result = await database.prepare(`
+        ${relatedArtifactsSql} AND ${restrictedScopeSql("other")}
+        ORDER BY relation.created_at DESC, relation.id
+      `).bind(
+        command.artifactId, command.artifactId, command.artifactId,
+        ...restrictedScopeParameters(command.restrictedScope),
+      ).all();
+      return z.array(artifactRelationRowSchema).parse(result.results);
     },
     moveArtifact: async (command: MoveArtifact): Promise<ArtifactRecord> => {
       const artifact = await readArtifact(command.projectId, command.artifactId);

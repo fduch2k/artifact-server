@@ -235,6 +235,12 @@ export class InvalidArtifactTags extends Schema.TaggedError<InvalidArtifactTags>
   messageField,
 ) {}
 
+/** Two artifacts cannot have the relation that was asked for. */
+export class InvalidArtifactRelation extends Schema.TaggedError<InvalidArtifactRelation>()(
+  "InvalidArtifactRelation",
+  messageField,
+) {}
+
 /** An idempotency key does not meet the publishing contract. */
 export class InvalidIdempotencyKey extends Schema.TaggedError<InvalidIdempotencyKey>()(
   "InvalidIdempotencyKey",
@@ -422,6 +428,8 @@ export class ArtifactRepositoryFailure extends Schema.TaggedError<ArtifactReposi
       "listArtifactGrants",
       "moveArtifact",
       "setArtifactArchived",
+      "setArtifactRelation",
+      "listArtifactRelations",
       "listArtifacts",
       "listCatalogEntries",
       "listCommentReplies",
@@ -532,6 +540,7 @@ const artifactServerFailureSchema = Schema.Union([
   ContentSessionRequired,
   InvalidArtifactName,
   InvalidProjectName,
+  InvalidArtifactRelation,
   InvalidArtifactTags,
   InvalidIdempotencyKey,
   InvalidPagination,
