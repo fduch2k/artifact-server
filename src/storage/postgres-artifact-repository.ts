@@ -1893,7 +1893,8 @@ export class PostgresArtifactRepository implements
          LIMIT 1`,
         [installationId, artifact.id, artifact.projectId, targetProjectId],
       );
-      if (mirrored.length > 0) yield* Effect.fail(coveredByGitHistory());
+      if (mirrored.length > 0) return yield* Effect.fail(coveredByGitHistory());
+      return undefined;
     });
   }
 

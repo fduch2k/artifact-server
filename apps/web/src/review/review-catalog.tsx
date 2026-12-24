@@ -50,7 +50,7 @@ export function CatalogBrowser({
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
   const picking = picked !== null;
   const movable = items.map(({artifact}) => artifact).filter(canOrganize);
-  const chosen = movable.filter(({id}) => picked?.has(id) ?? false);
+  const pickedArtifacts = movable.filter(({id}) => picked?.has(id) ?? false);
   const canPick = movable.length > 0 && projects.filter((project) => project.archivedAt === null).length > 1;
   useEffect(() => {
     // What is no longer on screen must not move along unseen.
@@ -173,7 +173,7 @@ export function CatalogBrowser({
         </div>
         {picking ? (
           <div aria-label="Selected artifacts" className="as-catalog-picked" role="group">
-            <span role="status">{chosen.length} selected</span>
+            <span role="status">{pickedArtifacts.length} selected</span>
             <button
               className="as-catalog-summary__clear"
               onClick={() => setPicked(new Set(movable.slice(0, moveLimit).map(({id}) => id)))}
@@ -182,7 +182,7 @@ export function CatalogBrowser({
               Select loaded
             </button>
             <MoveArtifacts
-              artifacts={chosen.slice(0, moveLimit)}
+              artifacts={pickedArtifacts.slice(0, moveLimit)}
               className="as-button as-button--secondary"
               label="Move…"
               onMoved={(moved, projectId) => {

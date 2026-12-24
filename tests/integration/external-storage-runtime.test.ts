@@ -2710,7 +2710,7 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
       installationId: `postgres-move-${randomUUID()}`,
     };
     const server = await startInProcessExternalStorageServer(environment, identity);
-    const send = (method: string, pathname: string, body: object, key = randomUUID()) =>
+    const send = (method: string, pathname: string, body: Readonly<Record<string, boolean | string | readonly string[]>>, key = randomUUID()) =>
       fetch(`${server.baseUrl}${pathname}`, {
         body: JSON.stringify(body),
         headers: mutationHeaders(identity.apiToken, key),
@@ -2785,8 +2785,8 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
     const versions = z.object({versions: z.array(z.object({
       version: z.object({number: z.number(), projectId: z.string()}),
     }))}).parse(await (await read(`${artifactPath}/versions`)).json()).versions;
-    expect(versions.map(({version}) => [version.number, version.projectId]).toSorted())
-      .toEqual([[1, defaultProjectId], [2, defaultProjectId]]);
+    expect(versions.map(({version}) => `${version.number} ${version.projectId}`).toSorted((left, right) => left.localeCompare(right)))
+      .toEqual([`1 ${defaultProjectId}`, `2 ${defaultProjectId}`]);
     await server.stop();
   });
 

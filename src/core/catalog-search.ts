@@ -93,6 +93,11 @@ function startsWords(term: string, words: readonly string[]): boolean {
   return catalogWords(term).every((part) => words.some((word) => word.startsWith(part)));
 }
 
+/** Whether the artifact answers every word of the question. */
+function matchesText({matched}: IndexedEntry): boolean {
+  return matched.every(Boolean);
+}
+
 /** Answer one query over the artifacts its reader may see. */
 export function searchCatalog(
   entries: readonly CatalogEntry[],
@@ -119,7 +124,6 @@ export function searchCatalog(
       return {entry, matched: terms.map((term) => startsWords(term, words))};
     });
   const candidates = everywhere.filter(({entry}) => entry.archived === archivedOnly);
-  const matchesText = ({matched}: IndexedEntry) => matched.every(Boolean);
   const found = candidates.filter(matchesText).map(({entry}) => entry);
 
   const matching = matchingTags(candidates, terms, [...uses.keys()], selected);

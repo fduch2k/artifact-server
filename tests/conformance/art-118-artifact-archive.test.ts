@@ -30,6 +30,10 @@ const mcpListSchema = z.object({
   artifacts: z.array(z.object({archivedAt: z.string().nullable(), name: z.string()})),
 });
 
+function names(page: z.infer<typeof listSchema>): string[] {
+  return page.artifacts.map(({artifact}) => artifact.name).toSorted();
+}
+
 describe("archiving one artifact", () => {
   let ada: KeyActor;
   let client: RestrictedAccessClient;
@@ -72,9 +76,6 @@ describe("archiving one artifact", () => {
       await (await client.api(actor, "GET", `/api/v1/catalog${query}`)).json(),
     );
   }
-
-  const names = (page: z.infer<typeof listSchema>) =>
-    page.artifacts.map(({artifact}) => artifact.name).toSorted();
 
   test("ART-118-B: an archived artifact leaves the default list and search, and everything else about it stays", async () => {
     expect.hasAssertions();
