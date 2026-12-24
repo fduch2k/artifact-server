@@ -1,19 +1,31 @@
-import {Popover} from "@base-ui/react/popover";
-import {
-  Cancel01Icon, Comment01Icon, FilterIcon, Globe02Icon,
-  Search01Icon, SecurityLockIcon, Tick02Icon,
-} from "@hugeicons/core-free-icons";
+import {Comment01Icon} from "@hugeicons/core-free-icons";
 import {HugeiconsIcon} from "@hugeicons/react";
 import {useLayoutEffect, useRef} from "react";
 
-import type {ArtifactDetails} from "@/api/client";
+import {catalogSorts, type ArtifactDetails, type CatalogSort, type PrincipalAttribution} from "@/api/client";
 import {accessSettingLabel, formatTimestamp} from "@/lib/presentation";
+import {highlightParts} from "./catalog-criteria.ts";
+import {CatalogQueryField, Highlighted} from "./review-catalog-query.tsx";
 import type {ArtifactCatalog} from "./use-artifact-catalog.ts";
 
 const catalogDate = new Intl.DateTimeFormat(undefined, {day: "numeric", month: "short"});
+const sortLabels = {
+  comments: "Most comments",
+  newest: "Newest first",
+  updated: "Recently updated",
+} satisfies Readonly<Record<CatalogSort, string>>;
+const accessPills = {
+  account_required: "members",
+  public_link: "public",
+  restricted: "restricted",
+} satisfies Readonly<Record<ArtifactDetails["artifact"]["accessSetting"], string>>;
+/** Tags one card shows before it only counts the rest. */
+const cardTagLimit = 3;
+/** Tags up to this many characters are never cut on a card. */
+const shortTagLength = 8;
 
 export function CatalogBrowser({
-  catalog, details, onSelect, onReveal, selectedArtifactId, versionCount,
+  catalog, details, onSelect, onReveal, selectedArtifactId, versionCount, viewerPrincipalId,
 }: {
   readonly catalog: ArtifactCatalog;
   readonly details: ArtifactDetails | null;
@@ -21,15 +33,16 @@ export function CatalogBrowser({
   readonly onReveal: () => void;
   readonly selectedArtifactId: string | null;
   readonly versionCount: number;
+  readonly viewerPrincipalId: string;
 }) {
-  const {items, query, searchInput, setQuery, constrained, loading, nextCursor, error, scrollTop} = catalog;
+  const {answer, constrained, criteria, error, items, loading, nextCursor, scrollTop, searchInput} = catalog;
   const pinned = !constrained && details !== null && !items.some(({artifact}) => artifact.id === details.artifact.id);
   const list = useRef<HTMLDivElement>(null);
   const nextFocus = useRef<number | null>(null);
   const pagination = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (list.current !== null) list.current.scrollTop = scrollTop.current;
-  }, [scrollTop]);
+  }, [answer, scrollTop]);
   useLayoutEffect(() => {
     if (loading || nextFocus.current === null) return;
     const first = nextFocus.current;
@@ -38,7 +51,7 @@ export function CatalogBrowser({
     // When the last page consumes the button, keep keyboard users in the
     // results. Do not steal focus from somebody already back in the preview.
     if (document.activeElement !== document.body && document.activeElement !== pagination.current) return;
-    const newRow = list.current?.querySelectorAll<HTMLButtonElement>("[data-result]").item(first);
+    const newRow = list.current?.querySelectorAll<HTMLButtonElement>("[data-result] > button").item(first);
     newRow?.focus({preventScroll: true});
     newRow?.scrollIntoView({block: "nearest"});
   }, [loading, error, items.length]);
@@ -46,44 +59,35 @@ export function CatalogBrowser({
   const firstLoad = loading && items.length === 0;
   const empty = !loading && error === null && items.length === 0;
   const reset = (): void => {
-    catalog.clearSearchAndFilters();
+    catalog.clear();
     searchInput.current?.focus();
   };
   return (
     <>
-      <div className="as-catalog__tools">
-        <div className="as-search-group">
-          <div className="as-search">
-            <HugeiconsIcon aria-hidden="true" icon={Search01Icon} strokeWidth={1.8} />
-            <input
-              aria-label="Search artifacts"
-              onChange={(event) => setQuery(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key !== "Escape" || event.nativeEvent.isComposing || query === "") return;
-                event.stopPropagation();
-                event.preventDefault();
-                setQuery("");
-              }}
-              placeholder="Search artifacts…"
-              ref={searchInput}
-              type="search"
-              value={query}
-            />
-            {query === "" ? null : (
-              <button aria-label="Clear search" onClick={() => {
-                setQuery("");
-                searchInput.current?.focus();
-              }} type="button">
-                <HugeiconsIcon aria-hidden="true" icon={Cancel01Icon} strokeWidth={1.8} />
-              </button>
-            )}
-          </div>
-          <CatalogFilters catalog={catalog} />
-        </div>
-        <ActiveCriteria catalog={catalog} />
-      </div>
+      <CatalogQueryField catalog={catalog} />
       <div className="as-catalog-results">
+        <div className="as-catalog-summary">
+          <span role="status">
+            {answer === null
+              ? loading ? "Loading…" : ""
+              : `${answer.total} ${answer.total === 1 ? "artifact" : "artifacts"}`}
+          </span>
+          {constrained ? (
+            <button className="as-catalog-summary__clear" onClick={reset} type="button">Clear</button>
+          ) : null}
+          <select
+            aria-label="Sort artifacts"
+            onChange={(event) => {
+              const chosen = catalogSorts.find((sort) => sort === event.currentTarget.value);
+              if (chosen !== undefined) catalog.setSort(chosen);
+            }}
+            value={criteria.sort}
+          >
+            {catalogSorts.map((sort) => <option key={sort} value={sort}>{sortLabels[sort]}</option>)}
+          </select>
+        </div>
         <div
+          aria-busy={loading}
           className="as-catalog__list"
           onScroll={(event) => { scrollTop.current = event.currentTarget.scrollTop; }}
           ref={list}
@@ -94,10 +98,14 @@ export function CatalogBrowser({
               <p className="as-catalog-pinned">Open outside loaded results</p>
               <CatalogRow
                 artifact={details.artifact}
+                catalog={catalog}
                 commentCount={null}
                 onClick={onReveal}
+                owner={details.owner}
                 selected
+                updatedAt={details.current.version.createdAt}
                 versionCount={versionCount}
+                viewerPrincipalId={viewerPrincipalId}
               />
             </>
           ) : null}
@@ -105,42 +113,41 @@ export function CatalogBrowser({
             constrained ? (
               <div className="as-catalog-empty">
                 <InlineState
-                  description={query.trim() === ""
-                    ? "No artifacts match these filters."
-                    : `No results for “${query.trim()}”.`}
-                  title="No matching artifacts"
+                  description="Search covers names and tags, not page contents."
+                  title={criteria.text === ""
+                    ? "No artifacts match these filters"
+                    : `Nothing matches “${criteria.text}”`}
                 />
-                <button className="as-button" onClick={reset} type="button">Clear search and filters</button>
+                <button className="as-catalog-summary__clear" onClick={reset} type="button">Clear search</button>
               </div>
             ) : (
               <InlineState description="Publish an artifact to see it here." title="No artifacts yet" />
             )
           ) : null}
-          {items.map(({artifact, commentCount, versionCount: total}) => (
+          {items.map(({artifact, commentCount, owner, updatedAt, versionCount: total}) => (
             <CatalogRow
               artifact={artifact}
+              catalog={catalog}
               commentCount={commentCount}
               key={artifact.id}
               onClick={() => onSelect(artifact.id, artifact.currentVersionId)}
+              owner={owner}
               selected={artifact.id === selectedArtifactId}
+              updatedAt={updatedAt}
               versionCount={total}
+              viewerPrincipalId={viewerPrincipalId}
             />
           ))}
         </div>
-        <div className="as-catalog-pagination">
-          {error === null ? null : (
-            <p role="alert">
-              <strong>{error.cursor === null ? "Catalog unavailable" : "Couldn’t load more"}</strong>
-              {error.error.message}
-            </p>
-          )}
-          <span role="status">
-            {loading ? "Loading…" : more || error !== null
-              ? `${items.length} loaded`
-              : `${items.length} ${items.length === 1 ? "artifact" : "artifacts"}`}
-            {!loading && error === null && !more ? <span className="as-visually-hidden"> · End of results</span> : null}
-          </span>
-          {!more && error === null ? null : (
+        {!more && error === null ? null : (
+          <div className="as-catalog-pagination">
+            {error === null ? null : (
+              <p role="alert">
+                <strong>{error.cursor === null ? "Catalog unavailable" : "Couldn’t load more"}</strong>
+                {error.error.message}
+              </p>
+            )}
+            <span role="status">{loading ? "Loading…" : `${items.length} loaded`}</span>
             <button
               aria-disabled={loading}
               className="as-catalog__more"
@@ -155,224 +162,105 @@ export function CatalogBrowser({
             >
               {error === null ? "Load more" : "Retry"}
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </>
   );
 }
 
-function ActiveCriteria({catalog}: {readonly catalog: ArtifactCatalog}) {
-  const {commentFilter, tagFilters, sort, searchInput} = catalog;
-  const criteria = [
-    ...commentFilter === "all" ? [] : [{
-      label: commentFilter === "with" ? "With comments" : "No comments",
-      remove: () => catalog.setCommentFilter("all"),
-    }],
-    ...tagFilters.map((tag) => ({
-      label: tag, tag: true,
-      remove: () => catalog.setTagFilters(tagFilters.filter((item) => item !== tag)),
-    })),
-    ...sort === "newest" ? [] : [{label: "Most comments", remove: () => catalog.setSort("newest")}],
-  ];
-  if (criteria.length === 0) return null;
-  return (
-    <div aria-label="Active filters and sort" className="as-catalog-criteria" role="group">
-      {criteria.map((criterion) => {
-        const label = "tag" in criterion ? `tag ${criterion.label}` : criterion.label;
-        return (
-          <button
-            aria-label={`Remove ${label}`}
-            key={label}
-            onClick={(event) => {
-              const target = event.currentTarget.nextElementSibling ?? event.currentTarget.previousElementSibling;
-              criterion.remove();
-              if (target instanceof HTMLButtonElement) target.focus();
-              else searchInput.current?.focus();
-            }}
-            type="button"
-          >
-            {criterion.label}
-            <HugeiconsIcon aria-hidden="true" icon={Cancel01Icon} size={12} strokeWidth={2} />
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
+/**
+ * One artifact. The whole card opens it through a button laid under the text,
+ * so the tags on top of it can be buttons of their own.
+ */
 function CatalogRow({
-  artifact, commentCount, selected, onClick, versionCount,
+  artifact, catalog, commentCount, onClick, owner, selected, updatedAt, versionCount, viewerPrincipalId,
 }: {
   readonly artifact: ArtifactDetails["artifact"];
+  readonly catalog: ArtifactCatalog;
   readonly commentCount: number | null;
   readonly onClick: () => void;
+  readonly owner: PrincipalAttribution | null;
   readonly selected: boolean;
+  readonly updatedAt: string;
   readonly versionCount: number;
+  readonly viewerPrincipalId: string;
 }) {
-  const isPublic = artifact.accessSetting === "public_link";
+  const {criteria} = catalog;
   const access = accessSettingLabel(artifact.accessSetting);
   const versionLabel = `${versionCount} version${versionCount === 1 ? "" : "s"}`;
   const discussionLabel = commentCount === null
     ? "Comment total unavailable"
     : `${commentCount} comment${commentCount === 1 ? "" : "s"} across versions`;
+  const ownerName = artifact.ownerPrincipalId === null
+    ? null
+    : artifact.ownerPrincipalId === viewerPrincipalId ? "you" : owner?.label ?? null;
+  // Chosen and matching tags come first: they explain why the card is here.
+  const relevance = (tag: string): number => criteria.tags.includes(tag)
+    ? 0
+    : highlightParts(tag, criteria.text).some(({match}) => match) ? 1 : 2;
+  const tags = artifact.tags.toSorted((left, right) => relevance(left) - relevance(right));
   return (
-    <button
-      aria-current={selected ? "true" : undefined}
-      aria-label={`${artifact.name} · ${access} · ${versionLabel} · ${discussionLabel}`}
+    <div
       className="as-artifact-card"
-      data-selected={selected}
       data-result={commentCount === null ? undefined : true}
-      onClick={onClick}
-      title={artifact.name}
-      type="button"
+      data-searching={criteria.text !== ""}
+      data-selected={selected}
     >
-      <span className="as-artifact-card__title-row">
-        <strong>{artifact.name}</strong>
-        <span title={access}>
-          <HugeiconsIcon aria-hidden="true" icon={isPublic ? Globe02Icon : SecurityLockIcon} size={15} strokeWidth={1.8} />
-        </span>
+      <button
+        aria-current={selected ? "true" : undefined}
+        aria-label={[
+          artifact.name, access, ownerName === null ? null : `owner ${ownerName}`, versionLabel, discussionLabel,
+        ].filter((part) => part !== null).join(" · ")}
+        className="as-artifact-card__open"
+        onClick={onClick}
+        title={artifact.name}
+        type="button"
+      />
+      <span aria-hidden="true" className="as-artifact-card__title-row">
+        <strong><Highlighted text={criteria.text} value={artifact.name} /></strong>
+        <span className="as-pill" data-access={artifact.accessSetting}>{accessPills[artifact.accessSetting]}</span>
       </span>
-      <span className="as-artifact-card__meta">
+      {tags.length === 0 ? null : (
+        <span className="as-artifact-card__tags">
+          {tags.slice(0, cardTagLimit).map((tag) => (
+            <button
+              aria-label={`Narrow by tag ${tag}`}
+              aria-pressed={criteria.tags.includes(tag)}
+              data-short={tag.length <= shortTagLength}
+              key={tag}
+              onClick={() => criteria.tags.includes(tag) ? catalog.removeTag(tag) : catalog.addTag(tag)}
+              title={tag}
+              type="button"
+            >
+              <Highlighted text={criteria.text} value={tag} />
+            </button>
+          ))}
+          {tags.length > cardTagLimit ? (
+            <span title={tags.slice(cardTagLimit).join(", ")}>+{tags.length - cardTagLimit}</span>
+          ) : null}
+        </span>
+      )}
+      <span aria-hidden="true" className="as-artifact-card__meta">
         <span className="as-artifact-card__history">
-          <time dateTime={artifact.createdAt} title={formatTimestamp(artifact.createdAt)}>
-            {catalogDate.format(new Date(artifact.createdAt))}
+          {ownerName === null ? null : (
+            <>
+              <span className="as-artifact-card__owner">{ownerName}</span>
+              <span>·</span>
+            </>
+          )}
+          <time dateTime={updatedAt} title={`Updated ${formatTimestamp(updatedAt)}`}>
+            {catalogDate.format(new Date(updatedAt))}
           </time>
-          <span aria-hidden="true">·</span>
-          <span>{versionLabel}</span>
+          <span>·</span>
+          <span title={versionLabel}>v{versionCount}</span>
         </span>
-        {commentCount === 0 ? null : (
-          <span className="as-artifact-card__counts" title={discussionLabel}>
-            <HugeiconsIcon aria-hidden="true" icon={Comment01Icon} size={14} strokeWidth={1.8} />
-            {commentCount ?? "–"}
-          </span>
-        )}
+        <span className="as-artifact-card__counts" data-empty={commentCount === 0} title={discussionLabel}>
+          <HugeiconsIcon icon={Comment01Icon} size={14} strokeWidth={1.8} />
+          {commentCount ?? "–"}
+        </span>
       </span>
-    </button>
-  );
-}
-
-function CatalogFilters({catalog}: {readonly catalog: ArtifactCatalog}) {
-  const {commentFilter, knownTags, tagFilters, setTagFilters, setCommentFilter, sort, setSort} = catalog;
-  const activeFilterCount = Number(commentFilter !== "all") + tagFilters.length;
-  const tags = [...new Set([...knownTags, ...tagFilters])].toSorted();
-  const toggleTag = (tag: string): void => {
-    setTagFilters(
-      tagFilters.includes(tag)
-        ? tagFilters.filter((selected) => selected !== tag)
-        : [...tagFilters, tag].toSorted(),
-    );
-  };
-
-  return (
-    <Popover.Root>
-      <Popover.Trigger
-        render={(
-          <button
-            aria-label={`Filter artifacts. ${activeFilterCount === 0 ? "No filters applied" : `${activeFilterCount} applied`}.`}
-            className="as-catalog-filter-trigger"
-            title="Filter and sort artifacts"
-            type="button"
-          />
-        )}
-      >
-        <HugeiconsIcon aria-hidden="true" icon={FilterIcon} strokeWidth={1.8} />
-        {activeFilterCount === 0 ? null : (
-          <span aria-hidden="true" className="as-catalog-filter-trigger__count">
-            {activeFilterCount}
-          </span>
-        )}
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Positioner
-          align="end"
-          className="as-catalog-filter-positioner"
-          sideOffset={6}
-        >
-          <Popover.Popup aria-label="Filter artifacts" className="as-catalog-filter-popover">
-            <label className="as-catalog-sort">
-              Sort by
-              <select
-                aria-label="Sort artifacts"
-                onChange={(event) => {
-                  const value = event.currentTarget.value;
-                  if (value === "comments" || value === "newest") setSort(value);
-                }}
-                value={sort}
-              >
-                <option value="newest">Newest first</option>
-                <option value="comments">Most comments</option>
-              </select>
-            </label>
-            {activeFilterCount === 0 ? null : (
-              <div className="as-catalog-filter-popover__actions">
-                <button
-                  className="as-catalog-filter-popover__clear"
-                  onClick={catalog.clearFilters}
-                  type="button"
-                >
-                  Clear filters
-                </button>
-              </div>
-            )}
-            <fieldset>
-              <legend>Comments</legend>
-              {([
-                ["all", "All artifacts"],
-                ["with", "With comments"],
-                ["without", "No comments"],
-              ] as const).map(([value, label]) => (
-                <label className="as-catalog-filter-option" data-selected={commentFilter === value} key={value}>
-                  <input
-                    checked={commentFilter === value}
-                    name="catalog-comment-filter"
-                    onChange={() => setCommentFilter(value)}
-                    type="radio"
-                    value={value}
-                  />
-                  <span>{label}</span>
-                  {commentFilter === value ? (
-                    <HugeiconsIcon aria-hidden="true" icon={Tick02Icon} strokeWidth={2} />
-                  ) : null}
-                </label>
-              ))}
-            </fieldset>
-            <fieldset>
-              <legend>Tags · match any</legend>
-              <button
-                aria-pressed={tagFilters.length === 0}
-                className="as-catalog-filter-option"
-                data-selected={tagFilters.length === 0}
-                onClick={() => setTagFilters([])}
-                type="button"
-              >
-                <span>Any tag</span>
-                {tagFilters.length === 0 ? (
-                  <HugeiconsIcon aria-hidden="true" icon={Tick02Icon} strokeWidth={2} />
-                ) : null}
-              </button>
-              {tags.length === 0 ? (
-                <p className="as-catalog-filter-popover__empty">No tags in the loaded catalog.</p>
-              ) : tags.map((tag) => (
-                <label className="as-catalog-filter-option" data-selected={tagFilters.includes(tag)} key={tag}>
-                  <input
-                    checked={tagFilters.includes(tag)}
-                    name="catalog-tag-filter"
-                    onChange={() => toggleTag(tag)}
-                    type="checkbox"
-                    value={tag}
-                  />
-                  <span>{tag}</span>
-                  {tagFilters.includes(tag) ? (
-                    <HugeiconsIcon aria-hidden="true" icon={Tick02Icon} strokeWidth={2} />
-                  ) : null}
-                </label>
-              ))}
-            </fieldset>
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
+    </div>
   );
 }
 

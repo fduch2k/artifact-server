@@ -345,9 +345,41 @@ export interface ArtifactPage {
     };
     /** Who owns the artifact; null for one from before owners were recorded. */
     readonly owner: PrincipalAttribution | null;
+    /** When the newest version was saved. */
+    readonly updatedAt: string;
     readonly versionCount: number;
   }[];
   readonly nextCursor: string | null;
+}
+
+/** The orders the server can put a catalog in. */
+export const catalogSorts = ["updated", "newest", "comments"] as const;
+export type CatalogSort = typeof catalogSorts[number];
+
+/** Properties the server derives; nobody assigns them as tags. */
+export const catalogProperties = ["mine", "public", "commented"] as const;
+export type CatalogProperty = typeof catalogProperties[number];
+
+/** A tag the reader could choose next. */
+export interface CatalogTagChoice {
+  /** How many artifacts would remain after choosing it. */
+  readonly count: number;
+  /** Typed terms the tag takes the place of; empty when it only narrows. */
+  readonly replaces: readonly string[];
+  readonly tag: string;
+}
+
+/** What the server says about a whole catalog result, not only one page of it. */
+export interface CatalogAnswer {
+  readonly choice: "matching" | "narrowing";
+  readonly propertyCounts: Readonly<Record<CatalogProperty, number>>;
+  readonly tagChoiceTotal: number;
+  readonly tagChoices: readonly CatalogTagChoice[];
+  readonly total: number;
+}
+
+export interface CatalogPage extends ArtifactPage {
+  readonly catalog: CatalogAnswer;
 }
 
 export interface ArtifactDetails {
@@ -429,15 +461,34 @@ export interface ComparedFile {
   readonly links: { readonly after: string; readonly before: string };
 }
 
-const artifactPageSchema: z.ZodType<ArtifactPage> = z.object({
+const artifactPageSchema = z.object({
   artifacts: z.array(z.object({
     artifact: artifactSchema,
     commentCount: z.number().int().nonnegative(),
     links: z.object({ artifact: z.url(), management: z.url() }),
     owner: principalAttributionSchema.nullable(),
+    updatedAt: z.string(),
     versionCount: z.number().int().positive(),
   })),
   nextCursor: z.string().nullable(),
+});
+
+const catalogPageSchema: z.ZodType<CatalogPage> = artifactPageSchema.extend({
+  catalog: z.object({
+    choice: z.enum(["matching", "narrowing"]),
+    propertyCounts: z.object({
+      commented: z.number().int().nonnegative(),
+      mine: z.number().int().nonnegative(),
+      public: z.number().int().nonnegative(),
+    }),
+    tagChoiceTotal: z.number().int().nonnegative(),
+    tagChoices: z.array(z.object({
+      count: z.number().int().positive(),
+      replaces: z.array(z.string()),
+      tag: z.string(),
+    })),
+    total: z.number().int().nonnegative(),
+  }),
 });
 
 const artifactDetailsSchema: z.ZodType<ArtifactDetails> = z.object({
@@ -1049,6 +1100,23 @@ export const api = {
     for (const tag of tags) query.append("tag", tag);
     if (search.trim() !== "") query.set("search", search.trim());
     return request(artifactPageSchema, `/api/v1/artifacts?${query}`);
+  },
+  catalog: (
+    projectId: string,
+    cursor: string | null,
+    criteria: {
+      readonly properties: readonly CatalogProperty[];
+      readonly sort: CatalogSort;
+      readonly tags: readonly string[];
+      readonly text: string;
+    },
+  ) => {
+    const query = new URLSearchParams({limit: "25", projectId, sort: criteria.sort});
+    if (cursor !== null) query.set("cursor", cursor);
+    if (criteria.text !== "") query.set("q", criteria.text);
+    for (const tag of criteria.tags) query.append("allTag", tag);
+    for (const property of criteria.properties) query.append("has", property);
+    return request(catalogPageSchema, `/api/v1/catalog?${query}`);
   },
   artifact: (projectId: string, artifactId: string) => request(
     artifactDetailsSchema,

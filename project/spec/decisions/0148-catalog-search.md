@@ -4,7 +4,7 @@
 **Date:** December 24, 2026
 
 Extends [the product spec](../artifact-server-product-spec.html) for ART-009.
-Recorded as ART-113 and ART-114.
+Recorded as ART-113 to ART-116.
 
 ## Context
 
@@ -35,6 +35,24 @@ adding a tag made the list longer.
 
 `GET /api/v1/artifacts` keeps its substring search and the OR of repeated `tag`
 parameters for the clients that use them.
+
+## In Review
+
+- One field takes both words and tags. Chosen tags stay in it as chips; the
+  choices sit under it, in one row until asked for more. A tag on a card
+  narrows the list too, so the tag part of a card does not open it.
+- Words, tags, properties, and the order live in the address: a narrowed list
+  survives a reload and can be sent to somebody. The recipient sees only what
+  they may see.
+- Narrowing never changes the open artifact, version, or file. The list stays
+  on screen until its answer arrives.
+- A card shows its owner by name, "you" for the viewer, three tags with chosen
+  and matching ones first, and the date of the newest version. An artifact
+  without an owner shows none.
+- The "No comments" filter left Review with the old menu. The artifact listing
+  keeps `comments=without`.
+- The rail starts wider, 280 or 340 pixels instead of 248 or 260, so that names
+  and three tags fit. A width somebody chose stays.
 
 ## How it is answered
 

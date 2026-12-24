@@ -189,10 +189,10 @@ test.describe("Artifact Server Review wave three", () => {
         name: "Decision Board Result",
       });
       await localLogin(fixture);
-      await fixture.page.route(/\/api\/v1\/artifacts\?.*/u, async (route) => {
+      await fixture.page.route(/\/api\/v1\/catalog\?.*/u, async (route) => {
         const requestUrl = new URL(route.request().url());
         const response = await route.fetch();
-        if (requestUrl.searchParams.has("search")) {
+        if (requestUrl.searchParams.has("q")) {
           await route.fulfill({response});
           return;
         }
@@ -230,8 +230,8 @@ test.describe("Artifact Server Review wave three", () => {
       await search.fill("HIDDEN-TARGET");
       await expect(fixture.page.getByRole("button", {name: /Selected historical plan/u}))
         .toBeVisible();
-      await search.fill("hidden");
-      await expect(fixture.page.getByText("No matching artifacts", {exact: true})).toBeVisible();
+      await search.fill("idden");
+      await expect(fixture.page.getByText("Nothing matches “idden”", {exact: true})).toBeVisible();
       await expect(preview.getByRole("heading", {name: "Selected preview remains"}))
         .toBeVisible();
       expect(result.body.artifact.id).not.toBe(selected.body.artifact.id);

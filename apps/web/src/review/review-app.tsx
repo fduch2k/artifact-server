@@ -401,7 +401,7 @@ function ArtifactReview({
   const commentsInspectorRef = useRef<ReviewCommentsInspectorHandle>(null);
   const wide = useSyncExternalStore(subscribeToWidth, () => wideScreen.matches);
   const catalogResize = useReviewResizablePanel({
-    defaultWidth: wide ? 260 : 248,
+    defaultWidth: wide ? 340 : 280,
     maxWidth: catalogMaximumWidth,
     minWidth: catalogMinimumWidth,
     onClick: () => setCatalogOpen(false),
@@ -425,8 +425,11 @@ function ArtifactReview({
     setSelectedVersionId(versionId);
     setSelectedPath(null);
   }, []);
-  const catalog = useArtifactCatalog(projectId, details, setSelectedArtifactId);
-  const {changeProject: changeCatalogProject, items: catalogItems, refreshState: catalogRefreshState} = catalog;
+  const catalog = useArtifactCatalog(projectId, initialLocation.catalog, setSelectedArtifactId);
+  const {
+    changeProject: changeCatalogProject, criteria: catalogCriteria, items: catalogItems,
+    refreshState: catalogRefreshState,
+  } = catalog;
   const comments = useReviewComments({
     onCreated: catalog.incrementCommentTotal,
     activePath,
@@ -588,6 +591,7 @@ function ArtifactReview({
   useEffect(() => {
     const href = reviewHref({
       artifactId: selectedArtifactId,
+      catalog: catalogCriteria,
       mode: modeOverride,
       path: selectedPath,
       projectId,
@@ -605,8 +609,8 @@ function ArtifactReview({
       principalId: session.principal.id,
     });
   }, [
-    activePath, focusMode, modeOverride, projectId, selectedArtifactId, selectedPath, selectedVersion,
-    selectedVersionId, session.principal.id,
+    activePath, catalogCriteria, focusMode, modeOverride, projectId, selectedArtifactId, selectedPath,
+    selectedVersion, selectedVersionId, session.principal.id,
   ]);
 
   // A phone's Back gesture dismisses a discussion before leaving its target.
@@ -630,9 +634,9 @@ function ArtifactReview({
     }
     const restored = readReviewLocation();
     if (restored.projectId !== null) {
-      if (restored.projectId !== projectId) changeCatalogProject();
       setProjectId(restored.projectId);
     }
+    catalog.restore(restored.catalog);
     if (phoneScreen.matches) {
       setCatalogOpen(event.state === "review-catalog");
       setInspectorOpen(false);
@@ -749,6 +753,7 @@ function ArtifactReview({
     if (path === activePath) return;
     window.history.pushState(null, "", reviewHref({
       artifactId: selectedArtifactId,
+      catalog: catalogCriteria,
       mode: modeOverride,
       path,
       projectId,
@@ -885,6 +890,7 @@ function ArtifactReview({
   const openHistoryFile = (versionId: string, path: string): void => {
     window.history.pushState(null, "", reviewHref({
       artifactId: selectedArtifactId,
+      catalog: catalogCriteria,
       mode: modeOverride,
       path,
       projectId,
@@ -964,6 +970,7 @@ function ArtifactReview({
   const enterFocusMode = useCallback((): void => {
     window.history.pushState(null, "", reviewHref({
       artifactId: selectedArtifactId,
+      catalog: catalogCriteria,
       mode: modeOverride,
       path: selectedPath,
       projectId,
@@ -973,11 +980,12 @@ function ArtifactReview({
     setFocusCommentsOpen(false);
     setFocusControlsCollapsed(false);
     setFocusMode(true);
-  }, [modeOverride, projectId, selectedArtifactId, selectedPath, selectedVersionId]);
+  }, [catalogCriteria, modeOverride, projectId, selectedArtifactId, selectedPath, selectedVersionId]);
   const exitFocusMode = useCallback((): void => {
     if (phoneScreen.matches) setCatalogOpen(false);
     window.history.pushState(null, "", reviewHref({
       artifactId: selectedArtifactId,
+      catalog: catalogCriteria,
       mode: modeOverride,
       path: selectedPath,
       projectId,
@@ -987,7 +995,9 @@ function ArtifactReview({
     setFocusCommentsOpen(false);
     setFocusControlsCollapsed(false);
     setFocusMode(false);
-  }, [modeOverride, projectId, selectedArtifactId, selectedPath, selectedVersionId, setCatalogOpen]);
+  }, [
+    catalogCriteria, modeOverride, projectId, selectedArtifactId, selectedPath, selectedVersionId, setCatalogOpen,
+  ]);
   const submitAnnotation = async (
     body: string,
     anchor: ReviewAnchor | null,
@@ -1320,6 +1330,7 @@ function ArtifactReview({
             onSelect={selectArtifact}
             selectedArtifactId={selectedArtifactId}
             versionCount={versions.length}
+            viewerPrincipalId={session.principal.id}
           />
 
           <footer className="as-app-footer as-catalog__footer">
@@ -1773,7 +1784,7 @@ function ArtifactReview({
               {filteredOut ? (
                 <button
                   className="as-filtered-out"
-                  onClick={catalog.clearSearchAndFilters}
+                  onClick={catalog.clear}
                   title="Clear search and filters"
                   type="button"
                 >

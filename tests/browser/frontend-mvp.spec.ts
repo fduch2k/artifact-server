@@ -173,7 +173,7 @@ test.describe("Artifact Server frontend MVP", () => {
       );
       await expect(fixture.page.getByRole("separator", {
         name: "Artifact catalog width",
-      })).toHaveAttribute("aria-valuenow", "248");
+      })).toHaveAttribute("aria-valuenow", "280");
       const catalogBeforeResize = await catalog.boundingBox();
       const catalogHitBeforeResize = await catalogResizeHit.boundingBox();
       expect(catalogBeforeResize).not.toBeNull();
@@ -348,28 +348,17 @@ test.describe("Artifact Server frontend MVP", () => {
       });
       await catalogRefresh.click();
       await expect(catalogRefresh).toHaveAttribute("data-state", "complete");
-      const catalogFilters = fixture.page.getByRole("button", {name: /Filter artifacts/u});
-      await catalogFilters.click();
-      const filterPopover = fixture.page.locator(".as-catalog-filter-popover[data-open]");
       const catalogSort = fixture.page.getByRole("combobox", {name: "Sort artifacts"});
-      await filterPopover.getByRole("radio", {name: "With comments"}).check();
-      await expect(fixture.page.getByRole("button", {name: /Review fixture/u})).toBeVisible();
-      await expect(fixture.page.getByRole("button", {name: /Quiet fixture/u})).toHaveCount(0);
-      await filterPopover.getByRole("radio", {name: "No comments"}).check();
-      await expect(fixture.page.getByRole("button", {name: /Quiet fixture/u})).toBeVisible();
-      await expect(fixture.page.getByRole("button", {name: /Review fixture/u})).toHaveCount(0);
+      await fixture.page.getByRole("button", {name: "Show only artifacts with comments, 1"}).click();
+      await expect(fixture.page.getByRole("button", {name: /^Quiet fixture/u})).toHaveCount(0);
+      await expect(fixture.page.getByRole("button", {name: /^Review fixture/u})).toBeVisible();
       await expect(preview.getByRole("heading", {name: "Review preview content"})).toBeVisible();
-      await filterPopover.getByRole("radio", {name: "All artifacts"}).check();
-      await filterPopover.getByRole("checkbox", {name: "quiet"}).check();
-      await expect(fixture.page.getByRole("button", {name: /Quiet fixture/u})).toBeVisible();
-      await expect(fixture.page.getByRole("button", {name: /Review fixture/u})).toHaveCount(0);
-      await filterPopover.getByRole("checkbox", {name: "inspection"}).check();
-      await expect(fixture.page.getByRole("button", {name: /Quiet fixture/u})).toBeVisible();
-      await expect(fixture.page.getByRole("button", {name: /Review fixture/u})).toBeVisible();
-      await filterPopover.getByRole("checkbox", {name: "quiet"}).uncheck();
-      await expect(fixture.page.getByRole("button", {name: /Quiet fixture/u})).toHaveCount(0);
-      await expect(fixture.page.getByRole("button", {name: /Review fixture/u})).toBeVisible();
-      await filterPopover.getByRole("button", {name: "Any tag"}).click();
+      await fixture.page.getByRole("button", {name: "Remove filter commented"}).click();
+      await fixture.page.getByRole("button", {name: "Narrow by tag quiet"}).click();
+      await expect(fixture.page.getByRole("button", {name: /^Review fixture/u})).toHaveCount(0);
+      await expect(fixture.page.getByRole("button", {name: /^Quiet fixture/u})).toBeVisible();
+      await expect(preview.getByRole("heading", {name: "Review preview content"})).toBeVisible();
+      await fixture.page.getByRole("button", {name: "Remove tag quiet"}).click();
       await catalogSort.selectOption("comments");
       await expect(fixture.page.locator(".as-artifact-card").first())
         .toContainText("Review fixture");
@@ -377,8 +366,6 @@ test.describe("Artifact Server frontend MVP", () => {
       await expect(fixture.page.locator(".as-artifact-card").first())
         .toContainText("Quiet fixture");
       expect(quietArtifact.body.artifact.id).not.toBe(first.body.artifact.id);
-      await fixture.page.keyboard.press("Escape");
-      await expect(filterPopover).toBeHidden();
 
       const searchArtifacts = fixture.page.getByRole("searchbox", {
         name: "Search artifacts",
@@ -405,13 +392,11 @@ test.describe("Artifact Server frontend MVP", () => {
       await expect(fixture.page.getByRole("heading", {exact: true, name: "Review fixture"}))
         .toBeVisible();
 
-      await catalogFilters.click();
-      await expect(filterPopover).toBeVisible();
+      // The order menu keeps its own keys: "k" there must not change the artifact.
+      await catalogSort.focus();
       await fixture.page.keyboard.press("k");
       await expect(fixture.page.getByRole("heading", {exact: true, name: "Review fixture"}))
         .toBeVisible();
-      await fixture.page.keyboard.press("Escape");
-      await expect(filterPopover).toBeHidden();
 
       const collapseCatalog = fixture.page.getByRole("button", {
         name: "Collapse artifact catalog",
@@ -449,17 +434,8 @@ test.describe("Artifact Server frontend MVP", () => {
       await fixture.page.getByRole("textbox", {name: "Tags"})
         .fill("inspection, polished");
       await fixture.page.getByRole("button", {name: "Save tags"}).click();
-      await expect(fixture.page.getByText("polished", {exact: true})).toBeVisible();
-      const updatedCatalogCard = fixture.page.getByRole("button", {name: /Review fixture/u});
-      await expect(updatedCatalogCard).toBeVisible();
-      await expect(updatedCatalogCard).not.toContainText("polished");
-      await catalogFilters.click();
-      await expect(
-        fixture.page.locator(".as-catalog-filter-popover[data-open]")
-          .getByRole("checkbox", {name: "polished"}),
-      ).toBeVisible();
-      await fixture.page.keyboard.press("Escape");
-      await expect(filterPopover).toBeHidden();
+      await expect(fixture.page.locator(".as-tag").getByText("polished", {exact: true})).toBeVisible();
+      await expect(fixture.page.getByRole("button", {name: "Narrow by tag polished"})).toBeVisible();
 
       const fullScreen = fixture.page.getByRole("button", {name: "Full screen"});
       await expect(fullScreen).toHaveAttribute("aria-keyshortcuts", "F");
@@ -608,7 +584,9 @@ test.describe("Artifact Server frontend MVP", () => {
       await expect(fixture.page.getByRole("complementary", {name: "Artifact catalog"}))
         .toBeVisible();
       await expect(fixture.page).toHaveURL(/\/review\?project=prj_default/u);
-      await fixture.page.getByRole("button", {name: /Review fixture/u}).click();
+      await fixture.page.getByRole("button", {name: /Review fixture/u})
+        // The middle of a card holds its tags, which are buttons of their own.
+        .click({position: {x: 24, y: 16}});
       await expect(
         fixture.page.getByRole("heading", {exact: true, name: "Review fixture"}),
       ).toBeVisible();
@@ -1437,7 +1415,9 @@ test.describe("Artifact Server frontend MVP", () => {
         .getByRole("textbox", {name: "Tags"})
         .fill("approved, release");
       await fixture.page.getByRole("button", {name: "Save tags"}).click();
-      await expect(fixture.page.getByText("approved", {exact: true})).toBeVisible();
+      await expect(fixture.page.locator(".as-tag").getByText("approved", {exact: true})).toBeVisible();
+      // The card in the catalog follows without a reload.
+      await expect(fixture.page.getByRole("button", {name: "Narrow by tag approved"})).toBeVisible();
 
       await fixture.page.getByRole("tab", {name: "History"}).click();
       await fixture.page.getByRole("button", {name: "Compare"}).click();

@@ -451,6 +451,34 @@ requirements:
     depends_on: [VIS-002, ART-113]
     evidence: []
 
+  - id: ART-115
+    kind: behavior
+    behavior: Review narrows the catalog through one field that takes words and tags, keeps the question in the address so a reload or a sent link brings the same list back, and never changes the open artifact, version, or file by narrowing.
+    owner: web-application
+    source: {file: decisions/0148-catalog-search.md, anchor: decision}
+    acceptance:
+      behavior: {id: ART-115-B, description: "Type two word beginnings, replace one with the tag it matches, add a second tag from a card, and get the one artifact with both; reload the address and get the same list beside the same open preview; Backspace removes the last tag, Clear removes everything, and the field, choices, and cards pass WCAG A and AA checks."}
+      failure: {id: ART-115-F, description: "A search without matches says what it covers and offers a way back, markup in a name stays text when highlighted, and an address with unknown order or properties and more tags than allowed opens a usable catalog."}
+    deployments: *all
+    status: implementing
+    proof_gap: ART-115-B and ART-115-F drive the production Review build over a real local server and SQLite in headless Chromium. Firefox, WebKit, and deployment-specific evidence are not recorded.
+    depends_on: [ART-113, ART-114, CMT-015]
+    evidence: []
+
+  - id: ART-116
+    kind: behavior
+    behavior: Every card in the Review catalog names the artifact's owner to anyone who may see the artifact, and "mine" lists only artifacts the viewer owns.
+    owner: web-application
+    source: {file: decisions/0148-catalog-search.md, anchor: decision}
+    acceptance:
+      behavior: {id: ART-116-B, description: "A member sees their own artifacts marked as theirs, another member's by that member's name, and a service key's by its label, on the card and in its accessible name."}
+      failure: {id: ART-116-F, description: "Mine leaves out the artifacts of another member and of a service key, also together with a tag, and removing it brings them back."}
+    deployments: *all
+    status: implementing
+    proof_gap: ART-116-B and ART-116-F drive the production Review build over a real local server and SQLite in headless Chromium. Firefox, WebKit, and deployment-specific evidence are not recorded.
+    depends_on: [ART-112, ART-114]
+    evidence: []
+
   - id: ART-012
     kind: behavior
     behavior: Each artifact has an Annotate or Interact default Review mode, initialized to Annotate for legacy artifacts and mutable without changing any immutable version or file bytes.

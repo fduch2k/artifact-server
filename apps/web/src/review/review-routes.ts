@@ -1,6 +1,9 @@
 import {z} from "zod";
 
 import type {Project, ReviewMode} from "@/api/client";
+import {
+  emptyCatalogCriteria, readCatalogCriteria, writeCatalogCriteria, type CatalogCriteria,
+} from "./catalog-criteria.ts";
 
 /** One canonical settings destination inside the Artifact Server application. */
 export type SettingsRoute =
@@ -111,6 +114,8 @@ function parsePathSegment(segment: string | undefined): string | null {
 
 interface ReviewLocation {
   readonly artifactId: string | null;
+  /** What the catalog beside the artifact is narrowed to. */
+  readonly catalog?: CatalogCriteria;
   readonly mode: ReviewMode | null;
   readonly path: string | null;
   readonly projectId: string | null;
@@ -118,11 +123,14 @@ interface ReviewLocation {
   readonly view: "focus" | null;
 }
 
-export function readReviewLocation(query = window.location.search): ReviewLocation {
+export function readReviewLocation(
+  query = window.location.search,
+): ReviewLocation & {readonly catalog: CatalogCriteria} {
   const search = new URLSearchParams(query);
   const mode = search.get("mode");
   return {
     artifactId: search.get("artifact"),
+    catalog: readCatalogCriteria(search),
     mode: mode === "annotate" || mode === "interact" ? mode : null,
     path: search.get("path"),
     projectId: search.get("project"),
@@ -141,6 +149,7 @@ export function reviewHref(location: ReviewLocation): string {
   if (location.versionId !== null) search.set("version", location.versionId);
   if (location.path !== null) search.set("path", location.path);
   if (location.view !== null) search.set("view", location.view);
+  writeCatalogCriteria(search, location.catalog ?? emptyCatalogCriteria);
   return search.size === 0 ? "/review" : `/review?${search}`;
 }
 
