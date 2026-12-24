@@ -26,6 +26,7 @@ import {createOidcIdentityProvider} from
   "../identity/oidc-identity-provider.js";
 import {createWorkOsHostedAuthentication} from
   "../identity/workos-hosted-authentication.js";
+import {KeycloakDirectory} from "../identity/keycloak-directory.js";
 import {
   checkCompactIntegrity,
   checkExternalStorageIntegrity,
@@ -93,6 +94,10 @@ interface CleanupStagingOptions extends LifecycleOptions {
   readonly once: boolean;
 }
 
+interface SyncDirectoryOptions extends LifecycleOptions {
+  readonly once: boolean;
+}
+
 /** Values injected from the release entrypoint into lifecycle commands. */
 export interface LifecycleCommandOptions {
   readonly build: ProductBuildInformation;
@@ -139,6 +144,55 @@ function configureMaintenance(program: Command): void {
         );
         console.log(JSON.stringify(report, null, 2));
         if (report.failed > 0) process.exitCode = 2;
+      } finally {
+        await runtime.close();
+      }
+    });
+  maintenance
+    .command("sync-directory")
+    .description(
+      "Make installation members match the OIDC issuer's directory groups.",
+    )
+    .requiredOption("--once", "run one complete pass and exit")
+    .addOption(modeOption())
+    .addOption(dataOption())
+    .addOption(hostOption())
+    .addOption(portOption())
+    .action(async (options: SyncDirectoryOptions) => {
+      const configuration = await lifecycleConfiguration(options);
+      assertAtMostOneBrowserLoginProvider(process.env);
+      const oidc = await loadOidcConfiguration({
+        ...process.env,
+        ARTIFACT_SERVER_BOOTSTRAP_ADMIN_EMAIL:
+          configuration.bootstrapAdministratorEmail,
+        ARTIFACT_SERVER_ORIGIN: configuration.applicationOrigin,
+      });
+      const groupRoles = oidc?.groupRoles ?? null;
+      const directorySettings = oidc?.directory ?? null;
+      if (oidc === null || groupRoles === null || directorySettings === null) {
+        throw new Error(
+          "maintenance sync-directory requires OIDC group roles (ARTIFACT_SERVER_OIDC_MEMBER_GROUPS or ARTIFACT_SERVER_OIDC_ADMINISTRATOR_GROUPS) and the ARTIFACT_SERVER_OIDC_DIRECTORY_* settings.",
+        );
+      }
+      const directory = new KeycloakDirectory({
+        adminBaseUrl: directorySettings.adminBaseUrl,
+        clientId: directorySettings.clientId,
+        clientSecret: directorySettings.clientSecret,
+        issuer: oidc.issuer,
+      });
+      const runtime = configuration.deploymentMode === "compact"
+        ? await createLocalRuntime({
+          ...compactMaintenanceConfig(configuration),
+          groupRolePolicy: groupRoles,
+        })
+        : await createExternalStorageRuntime({
+          ...externalMaintenanceConfig(configuration),
+          groupRolePolicy: groupRoles,
+        });
+      try {
+        console.log(JSON.stringify(
+          await runtime.syncDirectory(directory, groupRoles),
+        ));
       } finally {
         await runtime.close();
       }
@@ -225,6 +279,7 @@ function configureMigrations(program: Command): void {
       );
       const database = await PostgresDatabase.inspect({
         applicationName: `artifact-server-migration-status:${configuration.installationId}`,
+        authentication: configuration.databaseAuthentication,
         maxConnections: 1,
         url: configuration.databaseUrl,
       });
@@ -243,6 +298,7 @@ function configureMigrations(program: Command): void {
       );
       const database = await PostgresDatabase.open({
         applicationName: `artifact-server-migration-apply:${configuration.installationId}`,
+        authentication: configuration.databaseAuthentication,
         maxConnections: 1,
         url: configuration.databaseUrl,
       }, "apply");
@@ -335,6 +391,7 @@ function configureExternalStorageStart(
         browserAccess,
         completedRequestLogSampleRate: parsed.completedRequestLogSampleRate,
         contentDomain: parsed.contentDomain,
+        databaseAuthentication: parsed.databaseAuthentication,
         databaseUrl: parsed.databaseUrl,
         gitHistory: parsed.gitHistory,
         hostname: parsed.hostname,
@@ -344,6 +401,7 @@ function configureExternalStorageStart(
         postgresMaxConnections: parsed.postgresMaxConnections,
         readinessWithdrawalMilliseconds: parsed.readinessWithdrawalMilliseconds,
         serviceVersion: productVersion,
+        sessionLifetimeMilliseconds: parsed.sessionLifetimeMilliseconds,
         shutdownDeadlineMilliseconds: parsed.shutdownDeadlineMilliseconds,
         stagingCleanupPolicy: parsed.stagingCleanupPolicy,
       };
@@ -428,6 +486,7 @@ async function startCompactServer(
     readinessWithdrawalMilliseconds:
       configuration.readinessWithdrawalMilliseconds,
     serviceVersion: productVersion,
+    sessionLifetimeMilliseconds: configuration.sessionLifetimeMilliseconds,
     shutdownDeadlineMilliseconds: configuration.shutdownDeadlineMilliseconds,
     stagingCleanupPolicy: configuration.stagingCleanupPolicy,
   };
@@ -485,7 +544,10 @@ function personalApiKeyPolicyFrom(
 
 type OidcServerAuthentication = (
   | OidcHostedAuthentication
-  | Pick<OidcHostedAuthentication, "interactiveIdentityProvider">
+  | Pick<
+    OidcHostedAuthentication,
+    "groupRolePolicy" | "interactiveIdentityProvider"
+  >
 ) & Pick<OidcConfiguration, "externalIdentityAdmissionPolicy">;
 
 /** MCP OAuth needs the issuer at startup; browser login must survive it being down. */
@@ -503,6 +565,7 @@ async function oidcAuthenticationOrBrowserOnly(
       `OIDC configuration warning (discovery_failed): MCP OAuth stays off for ${oidc.issuer}: ${reason}\n`,
     );
     return {
+      groupRolePolicy: oidc.groupRoles,
       interactiveIdentityProvider: createOidcIdentityProvider(oidc),
       ...admission,
     };
@@ -553,6 +616,7 @@ function externalMaintenanceConfig(
     browserAccess: privateTeamBrowserAccess(browserLoginKinds.oidc),
     completedRequestLogSampleRate: 0,
     contentDomain: configuration.contentDomain,
+    databaseAuthentication: configuration.databaseAuthentication,
     databaseUrl: configuration.databaseUrl,
     gitHistory: configuration.gitHistory,
     installationId: configuration.installationId,
@@ -599,6 +663,8 @@ async function summarizeConfiguration(
   return summarizeRuntimeConfiguration(
     configuration,
     workOs === null ? "oidc" : "workos",
+    oidc?.groupRoles ?? null,
+    oidc?.directory ?? null,
   );
 }
 

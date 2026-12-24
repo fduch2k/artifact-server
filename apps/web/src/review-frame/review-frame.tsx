@@ -40,7 +40,8 @@ function toAnnotation(review: ReviewAnnotation): Annotation {
     originalText: review.anchor?.originalText ?? "",
     startOffset: 0,
     text: review.body,
-    type: "COMMENT",
+    // The viewer keeps a number for a general comment and never places it.
+    type: review.anchor === null ? "GLOBAL_COMMENT" : "COMMENT",
   };
   const anchor = review.anchor;
   if (anchor === null) return annotation;
@@ -83,6 +84,7 @@ export function ReviewFrame(): React.ReactNode {
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const viewerRef = useRef<ViewerHandle | null>(null);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const selectedRef = useRef<string | null>(null);
   const paintedIdsRef = useRef<ReadonlySet<string>>(new Set<string>());
 
   const send = useCallback((message: FrameMessage): void => {
@@ -117,7 +119,7 @@ export function ReviewFrame(): React.ReactNode {
       if (message.type === "as-review-init") {
         applyTheme(message);
         paintedIdsRef.current = new Set(
-          message.annotations.map((annotation) => annotation.threadId),
+          message.annotations.filter((item) => item.anchor !== null).map((item) => item.threadId),
         );
         setSession(sessionFrom(message));
         return;
@@ -141,7 +143,16 @@ export function ReviewFrame(): React.ReactNode {
         );
         return;
       }
-      setSelectedThreadId(message.threadId);
+      const threadId = message.threadId;
+      if (threadId !== null && threadId === selectedRef.current) {
+        // Asked for again: the viewer scrolls only when its selection changes,
+        // so clear it for one frame to bring the place back into view.
+        setSelectedThreadId(null);
+        window.requestAnimationFrame(() => setSelectedThreadId(selectedRef.current));
+        return;
+      }
+      selectedRef.current = threadId;
+      setSelectedThreadId(threadId);
     };
     if (framed) {
       window.addEventListener("message", onMessage);
@@ -162,17 +173,19 @@ export function ReviewFrame(): React.ReactNode {
 
   // The viewer paints marks for its initial prop set when the bridge reports
   // ready; every later arrival or removal is reconciled by id so a replaced
-  // optimistic annotation leaves no orphan marker behind.
+  // optimistic annotation leaves no orphan marker behind. A thread without a
+  // place on this page only keeps its number, so it is never painted.
   const annotations = session?.annotations;
   useEffect(() => {
     const viewer = viewerRef.current;
     if (viewer === null || annotations === undefined) return;
     const painted = paintedIdsRef.current;
-    const next = new Set(annotations.map((annotation) => annotation.id));
+    const placed = annotations.filter((annotation) => annotation.type !== "GLOBAL_COMMENT");
+    const next = new Set(placed.map((annotation) => annotation.id));
     for (const id of painted) {
       if (!next.has(id)) viewer.removeHighlight(id);
     }
-    const added = annotations.filter(
+    const added = placed.filter(
       (annotation) => !painted.has(annotation.id),
     );
     if (added.length > 0) viewer.applySharedAnnotations(added);
@@ -199,6 +212,7 @@ export function ReviewFrame(): React.ReactNode {
   }, [send]);
 
   const handleSelect = useCallback((threadId: string | null): void => {
+    selectedRef.current = threadId;
     setSelectedThreadId(threadId);
     send({threadId, type: "as-review-select", v: reviewProtocolVersion});
   }, [send]);

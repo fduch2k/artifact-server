@@ -120,7 +120,7 @@ describe("who stands behind comments, sends, owners, and publishers", () => {
     await removeTestInstallation(installation);
   });
 
-  test("CMT-028-B: threads, replies, resolutions, and sends made through a member's key show the member with the key as qualifier", async () => {
+  test("CMT-128-B: threads, replies, resolutions, and sends made through a member's key show the member with the key as qualifier", async () => {
     expect.hasAssertions();
     const laptopToken = await personalKey(ada, "laptop");
     const laptop = new ApiClient(server, laptopToken);
@@ -180,7 +180,7 @@ describe("who stands behind comments, sends, owners, and publishers", () => {
       .toMatchObject({displayName: "Ada Lovelace · laptop", principalId: ada.id});
   });
 
-  test("CMT-028-F: a service key cannot pass as a member by its name, and a former member's key signs nothing", async () => {
+  test("CMT-128-F: a service key cannot pass as a member by its name, and a former member's key signs nothing", async () => {
     expect.hasAssertions();
     const report = await publish(await personalKey(ada, "laptop"), "Ada's report");
     const imitator = new ApiClient(
@@ -210,7 +210,7 @@ describe("who stands behind comments, sends, owners, and publishers", () => {
     expect(refused.status).toBe(401);
   });
 
-  test("ART-012-B: artifact and version reads name the owner and the publisher of a member-owned artifact", async () => {
+  test("ART-112-B: artifact and version reads name the owner and the publisher of a member-owned artifact", async () => {
     expect.hasAssertions();
     const adaToken = await personalKey(ada, "laptop");
     const draft = await publish(adaToken, "Ada's plan");
@@ -267,7 +267,7 @@ describe("who stands behind comments, sends, owners, and publishers", () => {
       .toEqual(adaMember);
   });
 
-  test("ART-012-F: owners that are not active members read as labels, never as raw ids", async () => {
+  test("ART-112-F: owners that are not active members read as labels, never as raw ids", async () => {
     expect.hasAssertions();
     const serviceOwned = await publish(
       await serviceKey(["artifact:create", "artifact:read"], "Nightly report"),
@@ -325,7 +325,7 @@ describe("who stands behind comments, sends, owners, and publishers", () => {
     }
   });
 
-  test("AUTH-041-B: people see the email of an owner who is a member", async () => {
+  test("AUTH-141-B: people see the email of an owner who is a member", async () => {
     expect.hasAssertions();
     const draft = await publish(await personalKey(ada, "laptop"), "Ada's draft");
     const benKey = new ApiClient(server, await personalKey(ben, "desktop"));
@@ -335,7 +335,7 @@ describe("who stands behind comments, sends, owners, and publishers", () => {
     expect(viaKey.owner).toMatchObject({displayName: "Ada Lovelace", email: "ada@example.test"});
   });
 
-  test("AUTH-041-F: a service key reads an owner's name but never their email", async () => {
+  test("AUTH-141-F: a service key reads an owner's name but never their email", async () => {
     expect.hasAssertions();
     const draft = await publish(await personalKey(ada, "laptop"), "Ada's draft");
     const service = new ApiClient(server, await serviceKey(["artifact:read"], "Indexer"));

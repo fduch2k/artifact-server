@@ -49,16 +49,16 @@ type ReviewTheme = "dawn" | "moon";
 
 test.describe("Review artifact canvas", () => {
   for (const system of ["light", "dark"] as const) {
-    test(`CMT-023-B CMT-023-F: an artifact with no color scheme stays on a light canvas through Review theme switches on a ${system} system`, async ({browser}) => {
+    test(`CMT-123-B CMT-123-F: an artifact with no color scheme stays on a light canvas through Review theme switches on a ${system} system`, async ({browser}) => {
       await expectCanvasAcrossThemes(browser, system, unthemedArtifact, () => "light");
     });
 
-    test(`CMT-023-B CMT-023-F: an artifact that declares both schemes follows the ${system} system through Review theme switches`, async ({browser}) => {
+    test(`CMT-123-B CMT-123-F: an artifact that declares both schemes follows the ${system} system through Review theme switches`, async ({browser}) => {
       await expectCanvasAcrossThemes(browser, system, schemeAwareArtifact, () => system);
     });
   }
 
-  test("CMT-023-B: an artifact that opts into the host theme follows the Review theme", async ({browser}) => {
+  test("CMT-123-B: an artifact that opts into the host theme follows the Review theme", async ({browser}) => {
     await expectCanvasAcrossThemes(
       browser,
       "light",

@@ -4,7 +4,7 @@ fullnameOverride: ""
 
 image:
   repository: ghcr.io/plannotator/artifact-server
-  tag: "0.1.2"
+  tag: "0.2.0"
   digest: ""
   allowMutableTag: false
   pullPolicy: IfNotPresent
@@ -16,10 +16,16 @@ configuration:
   bootstrapAdministratorEmail: ""
   applicationOrigin: ""
   contentDomain: ""
+  # How the application authenticates to Postgres. "password" reads the password
+  # from the database URL in the Secret. "rds-iam" signs an Amazon RDS IAM
+  # authentication token for each new connection, so the URL in the Secret has no
+  # password; see README.md "RDS IAM database authentication".
+  postgresAuth: password
   postgresConnectionBudget: 22
   postgresPoolSize: 10
   requestLogSampleRate: 0.01
   readinessWithdrawalMilliseconds: 1000
+  sessionLifetimeHours: 12
   shutdownDeadlineMilliseconds: 10000
   s3:
     bucket: ""
@@ -37,6 +43,7 @@ secret:
     s3SecretAccessKey: ""
     workosApiKey: ""
     oidcClientSecret: ""
+    # oidcDirectoryClientSecret: oidc-directory-client-secret
 
 identity:
   workosClientId: ""
@@ -44,6 +51,21 @@ identity:
   oidcClientId: ""
   oidcIssuer: ""
   oidcScopes: ""
+  oidcSubjectClaim: ""
+  oidcMcpAudience: ""
+  oidcMcpScopes: ""
+  # Opt-in issuer group roles, unset by default so admission stays manual.
+  # Either list admits people from the issuer's groups claim and sets their
+  # role on every sign-in. Group names match exactly.
+  # oidcGroupsClaim: groups
+  # oidcMemberGroups: [artifact-users]
+  # oidcAdministratorGroups: [artifact-admins]
+  # Opt-in Keycloak directory sync, which admits group members before they
+  # first sign in and needs the group roles above. Setting the client ID
+  # enables the directorySync CronJob; secret.keys.oidcDirectoryClientSecret
+  # must name its client secret.
+  # oidcDirectoryProvider: keycloak
+  # oidcDirectoryClientId: artifact-server-directory
   oidcAutoAdmit: false
   oidcAllowedEmailDomains: []
 
@@ -126,6 +148,13 @@ cleanup:
   settleDelayMilliseconds: 300000
   activeDeadlineSeconds: 300
   backoffLimit: 1
+
+# Runs `maintenance sync-directory --once` when identity.oidcDirectoryClientId
+# is set.
+directorySync:
+  schedule: "*/10 * * * *"
+  activeDeadlineSeconds: 300
+  backoffLimit: 0
 
 ingress:
   enabled: false

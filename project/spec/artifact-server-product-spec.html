@@ -2016,6 +2016,12 @@
               provider the team already runs. The product has no public self-sign-up and does not host
               several organizations inside one installation.
             </p>
+            <p>
+              The installation is the trust boundary for every artifact except a restricted one.
+              A restricted artifact has a narrower boundary: its owner and the installation's
+              administrators. Every artifact read passes one application-layer visibility gate,
+              so a surface added later cannot show a restricted artifact by default.
+            </p>
           </div>
 
           <div class="visibility">
@@ -2041,7 +2047,9 @@
                   Server and has the unpredictable link can open it. Public links are unlisted and
                   send <code>X-Robots-Tag: noindex, nofollow</code> by default, but that is not an
                   access-control guarantee. The public link opens only the current version. Version
-                  lists, comparisons, and earlier saved versions still require an account.
+                  lists, comparisons, and earlier saved versions still require an account. A public
+                  item also opens at the short address <code>/review/&lt;artifact id&gt;</code>; for an
+                  item that is not public, that address answers exactly as it does for an unknown one.
                 </p>
               </div>
             </article>
@@ -2053,10 +2061,15 @@
                   Only the artifact's owner, the person who created it, and the installation's
                   administrators can find, open, or manage it. The owner or an administrator may
                   share it with named members, who can then find, open, and comment on it but not
-                  change it. Other members and service principals do not see it in lists or
-                  search, and a direct request answers as if it did not exist. Only the owner or an
-                  administrator can switch an artifact to or from restricted or choose who it is
-                  shared with, and the switch ends other people's open content sessions at once.
+                  change it. Other members and service principals do not see it anywhere, and
+                  every request answers exactly as for an artifact that does not exist. Only the
+                  owner or an administrator can switch an artifact to or from restricted or choose
+                  who it is shared with; the switch ends other people's open content sessions at
+                  once, and every later read re-checks who holds the session. A restricted
+                  artifact never has a public link and is never copied to Git history;
+                  restricting one that was copied deletes the copy. When an owner is deactivated
+                  the artifact stays restricted, and an administrator can hand it to another
+                  member.
                 </p>
               </div>
             </article>
@@ -2798,7 +2811,7 @@ v12-7f3a.content.example.net</code></pre>
                 <tr><td>Local laptop</td><td>Install Artifact Server and run <code>artifactserver connect</code>. No browser, Docker, visible token, copied key, or startup-log step.</td></tr>
                 <tr><td>Hosted or team server with compatible MCP OAuth</td><td>Add the server's <code>/mcp</code> address, approve sign-in in the browser, then return to the AI client.</td></tr>
                 <tr><td>Private-network server with compatible MCP OAuth</td><td>Connect to the company network or VPN first, then use the same address and browser approval. Sign-in does not change network access.</td></tr>
-                <tr><td>Self-hosted server without compatible MCP OAuth</td><td>An administrator creates a scoped API key in an administration interface or CLI, or, where the operator opts in, the developer issues a personal API key from Settings that reaches only their own artifacts. Keys never come from startup logs. Where personal keys are on, Settings → MCP and the copied review prompt lead with that key and offer browser sign-in only as the alternative.</td></tr>
+                <tr><td>Self-hosted server without compatible MCP OAuth</td><td>An administrator creates a scoped API key in an administration interface or CLI, or, where the operator opts in, the developer issues a personal API key from Settings that reaches only their own artifacts. The member who owns a key can rotate it from their signed-in browser session; the key itself cannot. Keys never come from startup logs. Where personal keys are on, Settings → MCP and the copied review prompt lead with that key and offer browser sign-in only as the alternative.</td></tr>
                 <tr><td>CI or unattended agents</td><td>An administrator creates a scoped service key and puts it in the deployment's secret manager. No browser is involved.</td></tr>
               </tbody>
             </table>
@@ -3276,6 +3289,7 @@ artifact_create_upload
 artifact_commit_upload
 artifact_set_visibility
 artifact_set_tags
+artifact_set_review_mode
 artifact_version_list
 artifact_diff
 artifact_restore_version
@@ -3850,7 +3864,7 @@ artifact_delete</code></pre>
                 <li>Saved versions that never change, plus the ability to restore an earlier one.</li>
                 <li>File and text comparisons between any two saved versions.</li>
                 <li>Optional private Git handoff, off by default and selected by explicit installation configuration.</li>
-                <li>Three access settings: account required, public link, and restricted to the owner, the members the owner shares it with, and administrators.</li>
+                <li>Three access settings: account required, public link, and restricted to the owner, the members the owner shares it with, and administrators. See decision 0035.</li>
                 <li>Browser access, MCP, the Artifact Server command-line program, and normal web requests from software.</li>
                 <li>An optional connection from one Artifact Server installation to one Plannotator organization, including signed operation requests and temporary browser sessions.</li>
                 <li>An explicit Plannotator review response that may add a credential-free review bridge without changing the stored artifact.</li>
@@ -4013,7 +4027,7 @@ artifact_delete</code></pre>
             <article class="decision-item"><p>An artifact may have up to 20 normalized tags for exact filtering. Tags belong to the artifact, persist across version changes and tombstones, and are replaced through one authorized, idempotent, audited operation. The first release has no tag hierarchy or per-version tags.</p></article>
             <article class="decision-item"><p>Comparisons use canonical manifests and changed text. Binary comparison shows metadata and links. Git is not required.</p></article>
             <article class="decision-item"><p>Git handoff is an optional private copy that is off by default and never selected automatically. Configuring Cloudflare Artifacts makes it available but copies nothing until an administrator estimates and enables selected projects or explicitly selects all projects. Each artifact has its own repository. The normal object store remains authoritative, and Git failure or a copy budget never blocks or loses a saved version.</p></article>
-            <article class="decision-item"><p>Account required, public link, and restricted are the read settings. A public link opens only the current version; history and comparisons still require an account. A restricted artifact is visible to only its owner, the members the owner shares it with, and administrators, and manageable by only its owner and administrators. Every admitted human member may manage the other project artifacts; services require explicit capabilities.</p></article>
+            <article class="decision-item"><p>Account required, public link, and restricted are the read settings. A public link opens only the current version; history and comparisons still require an account. A restricted artifact is visible to only its owner, the members the owner shares it with, and administrators, and manageable by only its owner and administrators; it never has a public link and never leaves the server through Git history, and one application-layer gate applies the rule to every read (decision 0035). Every admitted human member may manage the other project artifacts; services require explicit capabilities.</p></article>
             <article class="decision-item"><p>One installation represents one person, team, or company and contains projects. Every artifact belongs to one project. A new installation creates a default project. There is no organization switcher or separate Artifact Store object.</p></article>
             <article class="decision-item"><p>Projects use installation membership and have no separate member list or access-control list in the first release. Project identity is enforced by storage, authorization, HTTP, MCP, browser sessions, audit, backup, and restore.</p></article>
             <article class="decision-item"><p>One Artifact Server installation may connect to one Plannotator organization. Each Plannotator project pairs with one Artifact Server project. Workspaces reference project artifacts and versions; they do not own artifact storage.</p></article>

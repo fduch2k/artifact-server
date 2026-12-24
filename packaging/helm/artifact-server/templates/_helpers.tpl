@@ -71,11 +71,31 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if ne $hasOidcClient $hasOidcIssuer -}}
 {{- fail "identity.oidcClientId and identity.oidcIssuer must be configured together" -}}
 {{- end -}}
-{{- if and (not $hasOidcIssuer) (or (ne .Values.identity.oidcScopes "") (ne .Values.secret.keys.oidcClientSecret "")) -}}
-{{- fail "identity.oidcScopes and secret.keys.oidcClientSecret require identity.oidcClientId and identity.oidcIssuer" -}}
+{{- if and (not $hasOidcIssuer) (or (ne .Values.identity.oidcScopes "") (ne .Values.identity.oidcSubjectClaim "") (ne .Values.identity.oidcMcpAudience "") (ne .Values.identity.oidcMcpScopes "") (ne .Values.secret.keys.oidcClientSecret "")) -}}
+{{- fail "identity.oidcScopes, identity.oidcSubjectClaim, identity.oidcMcpAudience, identity.oidcMcpScopes, and secret.keys.oidcClientSecret require identity.oidcClientId and identity.oidcIssuer" -}}
+{{- end -}}
+{{- $oidcGroupsClaim := default "" .Values.identity.oidcGroupsClaim -}}
+{{- $hasOidcGroups := or (gt (len (default (list) .Values.identity.oidcMemberGroups)) 0) (gt (len (default (list) .Values.identity.oidcAdministratorGroups)) 0) -}}
+{{- if and (not $hasOidcIssuer) (or $hasOidcGroups (ne $oidcGroupsClaim "")) -}}
+{{- fail "identity.oidcGroupsClaim, identity.oidcMemberGroups, and identity.oidcAdministratorGroups require identity.oidcClientId and identity.oidcIssuer" -}}
+{{- end -}}
+{{- if and (ne $oidcGroupsClaim "") (not $hasOidcGroups) -}}
+{{- fail "identity.oidcGroupsClaim requires identity.oidcMemberGroups or identity.oidcAdministratorGroups" -}}
+{{- end -}}
+{{- $oidcDirectoryClientId := default "" .Values.identity.oidcDirectoryClientId -}}
+{{- $oidcDirectorySecret := default "" .Values.secret.keys.oidcDirectoryClientSecret -}}
+{{- $hasOidcDirectory := or (ne $oidcDirectoryClientId "") (ne $oidcDirectorySecret "") (ne (default "" .Values.identity.oidcDirectoryProvider) "") -}}
+{{- if and $hasOidcDirectory (or (not $hasOidcIssuer) (not $hasOidcGroups)) -}}
+{{- fail "identity.oidcDirectoryProvider, identity.oidcDirectoryClientId, and secret.keys.oidcDirectoryClientSecret require identity.oidcClientId, identity.oidcIssuer, and identity.oidcMemberGroups or identity.oidcAdministratorGroups" -}}
+{{- end -}}
+{{- if and $hasOidcDirectory (or (eq $oidcDirectoryClientId "") (eq $oidcDirectorySecret "")) -}}
+{{- fail "identity.oidcDirectoryClientId and secret.keys.oidcDirectoryClientSecret must be configured together" -}}
 {{- end -}}
 {{- if and (not $hasOidcIssuer) (or .Values.identity.oidcAutoAdmit (gt (len .Values.identity.oidcAllowedEmailDomains) 0)) -}}
 {{- fail "identity.oidcAutoAdmit and identity.oidcAllowedEmailDomains require identity.oidcClientId and identity.oidcIssuer" -}}
+{{- end -}}
+{{- if and $hasOidcGroups (or .Values.identity.oidcAutoAdmit (gt (len .Values.identity.oidcAllowedEmailDomains) 0)) -}}
+{{- fail "identity.oidcAutoAdmit and identity.oidcAllowedEmailDomains cannot be combined with identity.oidcMemberGroups or identity.oidcAdministratorGroups: the groups decide admission" -}}
 {{- end -}}
 {{- if and $hasOidcIssuer $hasWorkosIssuer -}}
 {{- fail "one installation has one browser-login provider: configure the identity.workos values or the identity.oidc values, not both" -}}
@@ -89,9 +109,10 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
 {{- $migrationConnections := ternary 1 0 .Values.migration.enabled -}}
 {{- $cleanupConnections := ternary 1 0 .Values.cleanup.enabled -}}
-{{- $requiredConnections := add (mul (int .Values.replicaCount) (int .Values.configuration.postgresPoolSize)) $migrationConnections $cleanupConnections -}}
+{{- $directorySyncConnections := ternary 1 0 (ne $oidcDirectoryClientId "") -}}
+{{- $requiredConnections := add (mul (int .Values.replicaCount) (int .Values.configuration.postgresPoolSize)) $migrationConnections $cleanupConnections $directorySyncConnections -}}
 {{- if lt (int .Values.configuration.postgresConnectionBudget) $requiredConnections -}}
-{{- fail (printf "configuration.postgresConnectionBudget must be at least %d for %d replicas and the enabled migration and cleanup Jobs" $requiredConnections (int .Values.replicaCount)) -}}
+{{- fail (printf "configuration.postgresConnectionBudget must be at least %d for %d replicas and the enabled migration, cleanup, and directory sync Jobs" $requiredConnections (int .Values.replicaCount)) -}}
 {{- end -}}
 {{- range $key := keys .Values.podLabels -}}
 {{- if or (hasPrefix "app.kubernetes.io/" $key) (hasPrefix "helm.sh/" $key) (hasPrefix "artifactserver.com/" $key) -}}
@@ -141,6 +162,29 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 {{- end -}}
 
+{{/*
+The directory client can read every realm user, so only the directory sync
+CronJob receives its settings and secret; serving pods never do.
+*/}}
+{{- define "artifact-server.directorySyncSecretItems" -}}
+- key: {{ .Values.secret.keys.oidcDirectoryClientSecret | quote }}
+  path: oidc-directory-client-secret
+{{- end -}}
+
+{{- define "artifact-server.directorySyncEnvironment" -}}
+- name: ARTIFACT_SERVER_OIDC_DIRECTORY_PROVIDER
+  value: {{ default "keycloak" .Values.identity.oidcDirectoryProvider | quote }}
+- name: ARTIFACT_SERVER_OIDC_DIRECTORY_CLIENT_ID
+  value: {{ .Values.identity.oidcDirectoryClientId | quote }}
+- name: ARTIFACT_SERVER_OIDC_DIRECTORY_CLIENT_SECRET_FILE
+  value: /run/secrets/artifact-server/oidc-directory-client-secret
+{{- end -}}
+
+{{/* Non-empty when the Keycloak directory sync CronJob should exist. */}}
+{{- define "artifact-server.directorySyncEnabled" -}}
+{{- if .Values.identity.oidcDirectoryClientId -}}true{{- end -}}
+{{- end -}}
+
 {{- define "artifact-server.runtimeEnvironment" -}}
 - name: ARTIFACT_SERVER_API_TOKEN_FILE
   value: /run/secrets/artifact-server/api-token
@@ -150,6 +194,10 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
   value: {{ .Values.configuration.contentDomain | quote }}
 - name: ARTIFACT_SERVER_DATABASE_URL_FILE
   value: /run/secrets/artifact-server/database-url
+{{- if eq .Values.configuration.postgresAuth "rds-iam" }}
+- name: ARTIFACT_SERVER_DATABASE_AUTH
+  value: "rds-iam"
+{{- end }}
 - name: ARTIFACT_SERVER_INSTALLATION_ID
   value: {{ .Values.configuration.installationId | quote }}
 - name: ARTIFACT_SERVER_ORIGIN
@@ -162,6 +210,8 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
   value: {{ .Values.configuration.readinessWithdrawalMilliseconds | quote }}
 - name: ARTIFACT_SERVER_REQUEST_LOG_SAMPLE_RATE
   value: {{ .Values.configuration.requestLogSampleRate | quote }}
+- name: ARTIFACT_SERVER_SESSION_LIFETIME_HOURS
+  value: {{ .Values.configuration.sessionLifetimeHours | quote }}
 - name: ARTIFACT_SERVER_S3_BUCKET
   value: {{ .Values.configuration.s3.bucket | quote }}
 - name: ARTIFACT_SERVER_S3_FORCE_PATH_STYLE
@@ -204,6 +254,30 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if .Values.identity.oidcScopes }}
 - name: ARTIFACT_SERVER_OIDC_SCOPES
   value: {{ .Values.identity.oidcScopes | quote }}
+{{- end }}
+{{- if .Values.identity.oidcSubjectClaim }}
+- name: ARTIFACT_SERVER_OIDC_SUBJECT_CLAIM
+  value: {{ .Values.identity.oidcSubjectClaim | quote }}
+{{- end }}
+{{- if .Values.identity.oidcMcpAudience }}
+- name: ARTIFACT_SERVER_OIDC_MCP_AUDIENCE
+  value: {{ .Values.identity.oidcMcpAudience | quote }}
+{{- end }}
+{{- if .Values.identity.oidcMcpScopes }}
+- name: ARTIFACT_SERVER_OIDC_MCP_SCOPES
+  value: {{ .Values.identity.oidcMcpScopes | quote }}
+{{- end }}
+{{- if .Values.identity.oidcGroupsClaim }}
+- name: ARTIFACT_SERVER_OIDC_GROUPS_CLAIM
+  value: {{ .Values.identity.oidcGroupsClaim | quote }}
+{{- end }}
+{{- if .Values.identity.oidcMemberGroups }}
+- name: ARTIFACT_SERVER_OIDC_MEMBER_GROUPS
+  value: {{ join "," .Values.identity.oidcMemberGroups | quote }}
+{{- end }}
+{{- if .Values.identity.oidcAdministratorGroups }}
+- name: ARTIFACT_SERVER_OIDC_ADMINISTRATOR_GROUPS
+  value: {{ join "," .Values.identity.oidcAdministratorGroups | quote }}
 {{- end }}
 {{- end }}
 {{- if .Values.identity.workosClientId }}

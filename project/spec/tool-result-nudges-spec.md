@@ -52,7 +52,7 @@ v1 nudge kinds, in priority order (at most ONE block per result):
   addressed-page read on a reply or resolve. A queue in an unscanned
   project is still claimable through `dispatch_inbox`; the nudge simply
   does not count it.
-- Carried in two places (ADR 0041): the optional `nudge` field of
+- Carried in two places (ADR 0141): the optional `nudge` field of
   `structuredContent`, which every nudged tool's output schema declares, and
   a trailing text content item. Every other structured field and content
   item is unchanged, so typed consumers are unaffected.
@@ -95,8 +95,8 @@ the bridges, which need none.
 | --- | --- |
 | NDG-001 | A principal with queued mailbox dispatches sees exactly one queued-work nudge on an unrelated MCP tool result; the nudge names the real count, disappears after claim, and never appears on error or `dispatch_inbox` results. |
 | NDG-002 | Nudges never cross principals: a second principal calling the same tools sees none of the first principal's counts, and every structured field other than `nudge` is byte-identical with and without a pending nudge. |
-| NDG-003 | Every nudged tool advertises the optional `nudge` output field, and a pending nudge fills it in results that schema-validating clients accept. |
-| MCP-021 | Live Claude Code and Codex sessions with a queued bundle see the nudge in an ordinary tool result. |
+| NDG-103 | Every nudged tool advertises the optional `nudge` output field, and a pending nudge fills it in results that schema-validating clients accept. |
+| MCP-121 | Live Claude Code and Codex sessions with a queued bundle see the nudge in an ordinary tool result. |
 
 ## 6. Cost
 

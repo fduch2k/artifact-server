@@ -635,6 +635,11 @@ const widenRegisteredAgentKind = Effect.gen(function*() {
   for (const statement of statements) yield* sql.unsafe(statement);
 });
 
+const addStagedUploadGrant = Effect.gen(function*() {
+  const sql = yield* SqlClient;
+  yield* sql.unsafe("ALTER TABLE staged_uploads ADD COLUMN grant_digest TEXT");
+});
+
 const addArtifactSearchName = Effect.gen(function*() {
   const sql = yield* SqlClient;
   yield* sql.unsafe("ALTER TABLE artifacts ADD COLUMN search_name TEXT");
@@ -653,6 +658,26 @@ const addArtifactSearchName = Effect.gen(function*() {
   yield* sql.unsafe(
     "ALTER TABLE artifacts ALTER COLUMN search_name SET NOT NULL",
   );
+});
+
+const addArtifactReviewMode = Effect.gen(function*() {
+  const sql = yield* SqlClient;
+  yield* sql.unsafe(`ALTER TABLE artifacts ADD COLUMN review_mode TEXT NOT NULL
+    DEFAULT 'annotate' CHECK (review_mode IN ('annotate', 'interact'))`);
+  yield* sql.unsafe(`ALTER TABLE idempotency_records ADD COLUMN review_mode TEXT NOT NULL
+    DEFAULT 'annotate' CHECK (review_mode IN ('annotate', 'interact'))`);
+  yield* sql.unsafe(`ALTER TABLE idempotency_records
+    DROP CONSTRAINT idempotency_records_operation_check,
+    ADD CONSTRAINT idempotency_records_operation_check CHECK (operation IN (
+      'publish', 'restore', 'change_access', 'change_review_mode', 'change_tags', 'delete'
+    ))`);
+  yield* sql.unsafe(`ALTER TABLE actions
+    DROP CONSTRAINT actions_action_check,
+    ADD CONSTRAINT actions_action_check CHECK (action IN (
+      'publish', 'restore', 'change_access', 'change_review_mode', 'change_tags', 'delete',
+      'comment_create', 'comment_reply', 'comment_update', 'comment_resolve',
+      'comment_reopen', 'comment_delete'
+    ))`);
 });
 
 const addArtifactOwner = Effect.gen(function*() {
@@ -711,12 +736,14 @@ const migrationLoader = Migrator.fromRecord({
   "0009_git_history_mirror": addGitHistoryMirror,
   "0010_agent_capabilities": widenRegisteredAgentKind,
   "0011_artifact_search_name": addArtifactSearchName,
-  "0012_artifact_owner": addArtifactOwner,
-  "0013_artifact_grants": addArtifactGrants,
+  "0012_staged_upload_grant": addStagedUploadGrant,
+  "0013_artifact_review_mode": addArtifactReviewMode,
+  "0014_artifact_owner": addArtifactOwner,
+  "0015_artifact_grants": addArtifactGrants,
 });
 
 /** Schema revision required by this Artifact Server build. */
-export const requiredPostgresSchemaVersion = 13;
+export const requiredPostgresSchemaVersion = 15;
 
 /** Migration compatibility observed without changing Postgres. */
 export interface PostgresMigrationStatus {
@@ -806,9 +833,15 @@ export const readPostgresMigrationStatus = Effect.gen(function*() {
     name: "artifact_search_name",
   }, {
     migration_id: 12,
-    name: "artifact_owner",
+    name: "staged_upload_grant",
   }, {
     migration_id: 13,
+    name: "artifact_review_mode",
+  }, {
+    migration_id: 14,
+    name: "artifact_owner",
+  }, {
+    migration_id: 15,
     name: "artifact_grants",
   }] as const;
   const observedRequiredHistory = rows.filter(

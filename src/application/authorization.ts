@@ -19,7 +19,7 @@ export interface AuthorizationDependencies {
   readonly installationId: string;
   /**
    * A person's own session manages only the artifacts that person owns,
-   * unless they administer the installation (ADR 0038). Absent or false keeps
+   * unless they administer the installation (ADR 0138). Absent or false keeps
    * AUTH-008: every member manages every artifact they can see.
    */
   readonly ownerScopedManagement?: boolean;
@@ -114,7 +114,7 @@ function makeAuthorizationService(
       ? Effect.void
       : denied();
 
-  // Owner-scoped management (ADR 0038) narrows a person's own session the way
+  // Owner-scoped management (ADR 0138) narrows a person's own session the way
   // 0032 narrowed keys: the owner and administrators manage, others read and
   // comment. Without the setting every member manages (AUTH-008).
   const sessionManages = (
@@ -156,7 +156,7 @@ function makeAuthorizationService(
 
   // Forgetting an agent is open to a person's own session, where Review
   // offers it, and to a key that connects agents, which already disconnects
-  // them; which agent is decided against the owner (ADR 0042).
+  // them; which agent is decided against the owner (ADR 0142).
   const requireAgentRemoval = Effect.fn(
     "AuthorizationService.requireAgentRemoval",
   )(function*(principal: Principal) {
@@ -172,7 +172,7 @@ function makeAuthorizationService(
 
   // A person sends from Review; a key sends only when it was given
   // agent:dispatch, or holds the artifact-management capability that always
-  // could (ADR 0037).
+  // could (ADR 0137).
   const requireDispatchSend = Effect.fn(
     "AuthorizationService.requireDispatchSend",
   )(function*(principal: Principal) {

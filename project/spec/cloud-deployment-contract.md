@@ -76,6 +76,7 @@ but every package must expose these names and meanings.
 | `otlpEndpoint` | no | HTTPS OTLP collector address |
 | `requestLogSampleRate` | no | Number from 0 through 1; default `0.01` |
 | `resourceTags` | no | String map merged with required Artifact Server management tags |
+| `sessionLifetimeHours` | no | Absolute browser session lifetime in hours, never extended by use; integer from 1 through 720; default `12` |
 
 The package rejects an unpinned image, equal application and content domains,
 an invalid capacity range, a public deployment without a DNS zone, and a
@@ -110,6 +111,8 @@ The Cloudflare package additionally receives:
 | `oidcIssuer` | OIDC browser login only | Exact HTTPS issuer whose discovery document and ID tokens Artifact Server verifies |
 | `oidcClientSecretRef` | no | Provider secret reference for a confidential client; omit for a public PKCE client |
 | `oidcScopes` | no | Space-separated scopes; defaults to `openid email profile` |
+| `oidcAutoAdmit` | no | Boolean; `true` admits a person as a member on first OIDC browser login when the ID token asserts `email_verified: true` (decision 0033). Defaults to off |
+| `oidcAllowedEmailDomains` | no | Exact email domains that automatic admission accepts; empty or absent accepts every domain |
 
 Alchemy and the Cloudflare compatibility date are exact package dependencies.
 Team and CI deployments use `Cloudflare.state()`; the account-level state
@@ -201,6 +204,7 @@ the application fail at startup.
 | `ARTIFACT_SERVER_HOST` | `0.0.0.0` inside the managed runtime |
 | `ARTIFACT_SERVER_PORT` | `8787` |
 | `ARTIFACT_SERVER_REQUEST_LOG_SAMPLE_RATE` | Shared input or `0.01` |
+| `ARTIFACT_SERVER_SESSION_LIFETIME_HOURS` | Shared input or `12` |
 | `ARTIFACT_SERVER_WORKOS_CLIENT_ID` | Hosted login only; shared WorkOS client input |
 | `ARTIFACT_SERVER_WORKOS_ISSUER` | Hosted login only; exact AuthKit issuer |
 | `ARTIFACT_SERVER_WORKOS_API_KEY_FILE` or `ARTIFACT_SERVER_WORKOS_API_KEY` | Hosted login only; provider secret reference |

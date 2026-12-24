@@ -71,7 +71,7 @@ prove an install-to-use team workflow behind real TLS and wildcard routing.
 - SCIM, directory sync, group-to-role mapping, and automatic member creation;
 - self-service personal API-key issuance by non-administrator members (an
   opt-in form is now specified in
-  [ADR 0032](decisions/0032-personal-api-keys-and-owner-scoped-capabilities.md));
+  [ADR 0132](decisions/0132-personal-api-keys-and-owner-scoped-capabilities.md));
 - MCP OAuth for a generic browser-only OIDC provider;
 - public sign-up, invitations sent by Artifact Server, and an organization
   switcher;
@@ -368,8 +368,9 @@ The existing permission model remains:
 
 - admitted human members can work with artifacts in every installation
   project;
-- only human administrators can admit and deactivate members or manage API
-  keys;
+- only human administrators can admit and deactivate members or issue and
+  revoke API keys; a member signed in through the browser can also rotate
+  their own active API keys;
 - service principals act only through explicit capabilities.
 
 Deactivating a member blocks new provider logins, application sessions, and

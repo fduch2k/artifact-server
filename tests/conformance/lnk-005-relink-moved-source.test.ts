@@ -256,7 +256,7 @@ describe("relinking one binding at a moved source file", () => {
     )).toBe(linkedBytes);
   });
 
-  test("AUTH-035: an owner-scoped key cannot relink an artifact its member does not own", async () => {
+  test("AUTH-135: an owner-scoped key cannot relink an artifact its member does not own", async () => {
     expect.hasAssertions();
     // The local API token links the file, so no member owns the artifact.
     const linked = await linkFile(sourcePath, "lnk-005-owner-link-000");

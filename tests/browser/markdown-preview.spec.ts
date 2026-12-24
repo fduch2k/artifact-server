@@ -68,7 +68,7 @@ test.describe("Native Markdown review", () => {
       await expect(fixture.page.getByRole("tab", {name: "Source", exact: true})).toBeFocused();
       await expect(fixture.page.getByRole("tab", {name: "Source", exact: true})).toHaveAttribute("aria-selected", "true");
       expect(await fixture.page.locator(".as-markdown-source code").textContent()).toBe(richSource);
-      const download = fixture.page.getByRole("link", {name: "Download", exact: true});
+      const download = fixture.page.getByRole("link", {name: "Download file", exact: true});
       const href = await download.getAttribute("href");
       expect(href).toContain(first.version.id);
       if (href === null) throw new Error("Markdown download is unavailable.");
@@ -80,13 +80,14 @@ test.describe("Native Markdown review", () => {
       await fixture.page.getByRole("tab", {name: "Preview", exact: true}).click();
       await expect(document.getByRole("heading", {name: "Native document"})).toBeVisible();
       await expect.poll(() => document.locator("html").evaluate((node) => getComputedStyle(node).colorScheme)).toBe("light");
-      await fixture.page.getByRole("button", {name: /^Annotate mode:/u}).click();
-      // The viewer scrolls to a fragment itself and leaves the hash alone (ADR 0046).
+      await fixture.page.getByRole("button", {name: "Interact mode"}).click();
+      // A real fragment navigation: the page scrolls and its hash follows.
       await fixture.page.setViewportSize({height: 400, width: 1280});
       const lastSection = document.getByRole("heading", {name: "Last section"});
       await expect(lastSection).not.toBeInViewport();
       await document.getByRole("link", {name: "Jump to last"}).click();
       await expect(lastSection).toBeInViewport();
+      await expect.poll(() => document.locator("html").evaluate(() => window.location.hash)).toBe("#last-section");
       await document.getByRole("link", {name: "Jump to top"}).dispatchEvent("click");
       await expect(document.getByRole("heading", {name: "Native document"})).toBeInViewport();
       await fixture.page.goto(reviewUrl(fixture, second));
@@ -294,14 +295,14 @@ test.describe("Native Markdown review", () => {
       await fixture.page.reload();
       await expect(document.locator("button[data-plannotator-marker]")).toHaveCount(2);
 
-      // A plain click follows a link in Annotate mode too (ADR 0046).
+      // A plain click follows a link in Annotate mode too (ADR 0146).
       await document.getByRole("link", {name: "Next chapter"}).click();
       await expect(document.getByRole("heading", {name: "Next chapter"})).toBeVisible();
       await fixture.page.goto(reviewUrl(fixture, publication));
 
       // In Interact mode, a web link opens a new tab from Review and a link to
       // another file in this version selects that file.
-      await fixture.page.getByRole("button", {name: /^Annotate mode:/u}).click();
+      await fixture.page.getByRole("button", {name: "Interact mode"}).click();
       const popup = fixture.page.waitForEvent("popup");
       await document.getByRole("link", {name: "Project site"}).click();
       const opened = await popup;
@@ -356,7 +357,7 @@ test.describe("Native Markdown review", () => {
       });
       await fixture.page.goto(reviewUrl(fixture, first));
       await held;
-      await fixture.page.getByRole("tab", {name: /^Versions/u}).click();
+      await fixture.page.getByRole("tab", {name: /^History/u}).click();
       await fixture.page.getByRole("button", {name: /^Version 2/u}).click();
       const document = markdownDocument(fixture);
       await expect(document.getByRole("heading", {name: "Selected document"})).toBeVisible();

@@ -1,6 +1,6 @@
 version: 1
 product: Artifact Server
-updated: "2026-10-09"
+updated: "2026-12-24"
 evidence_root: "../.."
 
 source:
@@ -409,19 +409,38 @@ requirements:
     depends_on: [ART-002, ART-009, CMT-001]
     evidence: []
 
-  - id: ART-012
+  - id: ART-112
     kind: behavior
     behavior: Artifact and version reads name the owner and the publisher, with labels for service keys, the local API token, and former members, and Review's Details shows them.
     owner: artifact-core
-    source: {file: decisions/0040-principal-attribution.md, anchor: decision}
+    source: {file: decisions/0140-principal-attribution.md, anchor: decision}
     acceptance:
-      behavior: {id: ART-012-B, description: "Artifact details, the artifact listing, the version listing, and one version name a member owner and publisher with their name and email, and a service-key publisher as its label; Review's Details shows the owner and the publisher by name with the email on hover, the label for a service-key-owned artifact, and a key's comment as the member with the key as qualifier."}
-      failure: {id: ART-012-F, description: "A service-key owner, the local API token, and a deactivated member read as labels with no raw id shown in Review and no former member's name or email served; Details says you for the viewer's own artifact."}
+      behavior: {id: ART-112-B, description: "Artifact details, the artifact listing, the version listing, and one version name a member owner and publisher with their name and email, and a service-key publisher as its label; Review's Details shows the owner and the publisher by name with the email on hover, the label for a service-key-owned artifact, and a key's comment as the member with the key as qualifier."}
+      failure: {id: ART-112-F, description: "A service-key owner, the local API token, and a deactivated member read as labels with no raw id shown in Review and no former member's name or email served; Details says you for the viewer's own artifact."}
     deployments: *all
     status: implementing
-    proof_gap: ART-012-B and ART-012-F run against the local SQLite server over HTTP and in local headless Chromium against the production Review build. Resolution lives in the backend-independent application layer and reads members and keys through the existing identity repository, so no storage changed; Postgres and D1 runs are not recorded. The MCP artifact_get and artifact_version_list labels are typed but not exercised by a dedicated test. The owner on catalog cards and a mine filter are not built. No deployment-specific evidence is recorded.
-    depends_on: [ART-002, AUTH-030]
+    proof_gap: ART-112-B and ART-112-F run against the local SQLite server over HTTP and in local headless Chromium against the production Review build. Resolution lives in the backend-independent application layer and reads members and keys through the existing identity repository, so no storage changed; Postgres and D1 runs are not recorded. The MCP artifact_get and artifact_version_list labels are typed but not exercised by a dedicated test. The owner on catalog cards and a mine filter are not built. No deployment-specific evidence is recorded.
+    depends_on: [ART-002, VIS-001]
     evidence: []
+
+  - id: ART-012
+    kind: behavior
+    behavior: Each artifact has an Annotate or Interact default Review mode, initialized to Annotate for legacy artifacts and mutable without changing any immutable version or file bytes.
+    owner: artifact-core
+    source: {file: artifact-review-mode-spec.md, anchor: conformance}
+    acceptance:
+      behavior: {id: ART-012-B, description: "Create artifacts with default and explicit Review modes, preserve the stored choice through reads and versions, change it through management with normal action attribution, and replay an exact retry without duplicating the action."}
+      failure: {id: ART-012-F, description: "Reject invalid modes, unauthorized changes, stale expected current-version IDs, and conflicting idempotency retries without changing metadata, version identity, current pointer, bytes, or action history."}
+    deployments: *all
+    status: behavior_verified
+    proof_gap: Local publication, management, persistence, and upgrade tests pass; equivalent live deployment evidence remains unrecorded.
+    depends_on: [ART-001, ART-004, AUTH-008, PUB-006, PUB-008, AUD-001]
+    evidence:
+      - deployment: local
+        tests: [ART-012-B, ART-012-F]
+        result: pass
+        run: project/evidence/artifact-review-mode.json
+        recorded_at: "2026-12-14T01:01:02.978Z"
 
   - id: MAN-001
     kind: behavior
@@ -526,7 +545,7 @@ requirements:
     source: {file: artifact-server-product-spec.html, anchor: architecture}
     acceptance:
       behavior: {id: PUB-001-B, description: "Create an upload and verify its principal, installation, unique staging location, and expiration."}
-      failure: {id: PUB-001-F, description: "Another principal or installation cannot read, append, commit, or renew the staged upload."}
+      failure: {id: PUB-001-F, description: "Another principal or installation cannot read, append, commit, or renew the staged upload; only a holder of that upload's grant may append its declared files (PUB-014)."}
     deployments: *all
     status: behavior_verified
     depends_on: [AUTH-008]
@@ -764,6 +783,20 @@ requirements:
         run: project/evidence/browser.json
         recorded_at: "2026-08-25T17:52:50.473Z"
 
+  - id: PUB-014
+    kind: behavior
+    behavior: An MCP upload plan carries a short-lived upload grant that authorizes only that upload's file uploads, so a client without an Artifact Server API key can publish through MCP.
+    owner: publishing
+    source: {file: decisions/0031-upload-grants-for-mcp-uploads.md, anchor: decision}
+    acceptance:
+      behavior: {id: PUB-014-B, description: "An MCP client whose credential /api/ refuses uploads every planned file with the returned grant, in parallel, and commits through MCP; the grant never appears in logs."}
+      failure: {id: PUB-014-F, description: "The grant is refused on another upload, another route including MCP, another method, a changed path, the wrong project, and when altered; after commit and after expiry it is refused with the upload's own error; after its project is archived it is refused with PROJECT_ARCHIVED before any byte is read, as an API key is; the MCP credential itself is still refused on /api/."}
+    deployments: *all
+    status: implementing
+    proof_gap: PUB-014-B and PUB-014-F run against the local SQLite server; Postgres and D1 runtime tests cover grant storage and a D1 publish through MCP. No deployment-specific evidence is recorded.
+    depends_on: [PUB-001, PUB-002, MCP-013]
+    evidence: []
+
   - id: CLI-001
     kind: security
     behavior: The Artifact Server CLI keeps profiles by exact server origin and account; remote interactive login uses browser authorization and operating-system credential storage, local mode uses private user-only state without visible secrets, and CI uses scoped service credentials from its secret manager.
@@ -976,46 +1009,46 @@ requirements:
     depends_on: []
     evidence: []
 
-  - id: CNT-010
+  - id: CNT-110
     kind: behavior
     behavior: Review loads a version's own files as the version's origin would; a missing file on the preview host is a readable cross-origin 404, and a same-version script or stylesheet with an integrity hash is fetched in CORS mode so its hash is checked, while the sandbox flags and review-frame policy are unchanged and resources on other origins keep their authored attributes.
     owner: content-delivery
-    source: {file: decisions/0044-review-entry-loading.md, anchor: decision}
+    source: {file: decisions/0144-review-entry-loading.md, anchor: decision}
     acceptance:
-      behavior: {id: CNT-010-B, description: "A synthetic exported viewer whose runtime is pinned by an integrity hash and which probes for a missing _files.json reaches the same empty state in Review as opened directly, and renders its slides in Review when the version carries its own listing; a missing file on the preview host answers 404 VERSION_NOT_FOUND with Access-Control-Allow-Origin *, private no-store, and no cookie."}
-      failure: {id: CNT-010-F, description: "In Review a same-version script with a wrong integrity hash stays blocked, a foreign-origin integrity script keeps its authored attributes and stays blocked, the sandbox stays allow-scripts only, the review-frame Content-Security-Policy is byte-for-byte unchanged, a forged preview lease is still refused before any file lookup, and the exact-version host's not-found gains no CORS header."}
+      behavior: {id: CNT-110-B, description: "A synthetic exported viewer whose runtime is pinned by an integrity hash and which probes for a missing _files.json reaches the same empty state in Review as opened directly, and renders its slides in Review when the version carries its own listing; a missing file on the preview host answers 404 VERSION_NOT_FOUND with Access-Control-Allow-Origin *, private no-store, and no cookie."}
+      failure: {id: CNT-110-F, description: "In Review a same-version script with a wrong integrity hash stays blocked, a foreign-origin integrity script keeps its authored attributes and stays blocked, the sandbox stays allow-scripts only, the review-frame Content-Security-Policy is byte-for-byte unchanged, a forged preview lease is still refused before any file lookup, and the exact-version host's not-found gains no CORS header."}
     deployments: *all
     status: implementing
-    proof_gap: CNT-010-B and CNT-010-F run in local Chromium against the SQLite server with synthetic fixtures. A manual local run of the real exported deck from the originating issue (recorded in ADR 0044) showed the readable 404 working but the deck still not rendering in Review, because it needs blob workers and runtime-inserted integrity scripts that the sandbox blocks; that run is not an automated test. No Firefox, WebKit, external-storage, or deployment evidence is recorded.
+    proof_gap: CNT-110-B and CNT-110-F run in local Chromium against the SQLite server with synthetic fixtures. A manual local run of the real exported deck from the originating issue (recorded in ADR 0144) showed the readable 404 working but the deck still not rendering in Review, because it needs blob workers and runtime-inserted integrity scripts that the sandbox blocks; that run is not an automated test. No Firefox, WebKit, external-storage, or deployment evidence is recorded.
     depends_on: [CMT-014, CMT-018]
     evidence: []
 
-  - id: CNT-011
+  - id: CNT-111
     kind: behavior
     behavior: When the artifact document in Review has not fired load within a bounded time, Review says so over the preview, keeps the page visible, offers the raw artifact and to keep waiting, and clears the notice once the page finishes; artifact code cannot hide the notice.
     owner: web-application
-    source: {file: decisions/0044-review-entry-loading.md, anchor: decision}
+    source: {file: decisions/0144-review-entry-loading.md, anchor: decision}
     acceptance:
-      behavior: {id: CNT-011-B, description: "An entry page whose image request never completes shows a notice naming the entry path within the bound while the page stays visible; Open raw artifact opens the version itself, Keep waiting dismisses the notice, and after a reload the notice clears when the image request finally completes."}
-      failure: {id: CNT-011-F, description: "A page that finishes loading shows no notice after the bound has passed, and a stalled page that posts forged load messages to its parent and to the application document still gets the notice."}
+      behavior: {id: CNT-111-B, description: "An entry page whose image request never completes shows a notice naming the entry path within the bound while the page stays visible; Open raw artifact opens the version itself, Keep waiting dismisses the notice, and after a reload the notice clears when the image request finally completes."}
+      failure: {id: CNT-111-F, description: "A page that finishes loading shows no notice after the bound has passed, and a stalled page that posts forged load messages to its parent and to the application document still gets the notice."}
     deployments: *all
     status: implementing
-    proof_gap: CNT-011-B and CNT-011-F run in local Chromium against the SQLite server. A page that fires load but then never renders, such as one waiting on a worker Review cannot start, gets no notice; that case is outside this requirement. No Firefox, WebKit, or deployment evidence is recorded.
-    depends_on: [CMT-014, CNT-010]
+    proof_gap: CNT-111-B and CNT-111-F run in local Chromium against the SQLite server. A page that fires load but then never renders, such as one waiting on a worker Review cannot start, gets no notice; that case is outside this requirement. No Firefox, WebKit, or deployment evidence is recorded.
+    depends_on: [CMT-014, CNT-110]
     evidence: []
 
-  - id: CNT-016
+  - id: CNT-116
     kind: behavior
     behavior: Review renders a single-page app that uses the History API and storage while it starts; a hash router pages and keeps its route across a reload of the frame, a history router pages in memory, storage lives for one load, and none of it moves Review, reaches another document, or widens the scripts-only sandbox.
     owner: web-application
-    source: {file: decisions/0046-review-on-plannotator-ui-067.md, anchor: decision}
+    source: {file: decisions/0146-review-on-plannotator-ui-067.md, anchor: decision}
     acceptance:
-      behavior: {id: CNT-016-B, description: "A synthetic hash-routed deck that reads and writes localStorage and sessionStorage while it starts renders in Review, pages to its second slide at about:srcdoc#/2, keeps that slide after a reload of the frame with its storage counted afresh, and takes a saved comment; a synthetic history-routed deck that calls replaceState while it starts renders, pages twice in memory with the frame address left at about:srcdoc and no script error, and starts over at its first slide after a reload of the frame; Review's own address never changes."}
-      failure: {id: CNT-016-F, description: "The sandbox stays allow-scripts only; a hostile page's pushState to a path or another origin leaves the frame at about:srcdoc and Review where it was, its cookie, parent location, and top location reads throw, alert shows no dialog and window.open opens nothing, what it writes to localStorage and sessionStorage reaches neither the application nor the review frame, and workers from a URL and from a blob do not start while the page keeps running."}
+      behavior: {id: CNT-116-B, description: "A synthetic hash-routed deck that reads and writes localStorage and sessionStorage while it starts renders in Review, pages to its second slide at about:srcdoc#/2, keeps that slide after a reload of the frame with its storage counted afresh, and takes a saved comment; a synthetic history-routed deck that calls replaceState while it starts renders, pages twice in memory with the frame address left at about:srcdoc and no script error, and starts over at its first slide after a reload of the frame; Review's own address never changes."}
+      failure: {id: CNT-116-F, description: "The sandbox stays allow-scripts only; a hostile page's pushState to a path or another origin leaves the frame at about:srcdoc and Review where it was, its cookie, parent location, and top location reads throw, alert shows no dialog and window.open opens nothing, what it writes to localStorage and sessionStorage reaches neither the application nor the review frame, and workers from a URL and from a blob do not start while the page keeps running."}
     deployments: *all
     status: implementing
-    proof_gap: CNT-016-B and CNT-016-F run in local Chromium against the SQLite server with synthetic decks that follow vue-router's hash and history shapes. A real exported Slidev deck was checked by hand on both routers, not by an automated test. Comments on a single-page app are not tied to a page and are drawn on every page where their anchor matches (issue #18 stays open), a history route is lost on reload, and workers do not run; ADR 0046 records these limits. No Firefox, WebKit, external-storage, or deployment evidence is recorded.
-    depends_on: [CMT-014, CNT-010]
+    proof_gap: CNT-116-B and CNT-116-F run in local Chromium against the SQLite server with synthetic decks that follow vue-router's hash and history shapes. A real exported Slidev deck was checked by hand on both routers, not by an automated test. Comments on a single-page app are not tied to a page and are drawn on every page where their anchor matches (issue #18 stays open), a history route is lost on reload, and workers do not run; ADR 0146 records these limits. No Firefox, WebKit, external-storage, or deployment evidence is recorded.
+    depends_on: [CMT-014, CNT-110]
     evidence: []
 
   - id: VER-001
@@ -1342,7 +1375,7 @@ requirements:
 
   - id: AUTH-002
     kind: behavior
-    behavior: Account required is the default read setting and permits every admitted standalone installation member to read the artifact; an artifact its owner or an administrator made restricted (AUTH-031) is readable only by its owner and administrators.
+    behavior: Account required is the default read setting and permits every admitted standalone installation member to read the artifact; an artifact its owner or an administrator made restricted (VIS-002) is readable only by its owner, the members it is shared with (AUTH-133), and administrators.
     owner: authorization
     source: {file: artifact-server-product-spec.html, anchor: sharing}
     acceptance:
@@ -1415,6 +1448,20 @@ requirements:
     depends_on: [AUTH-003]
     evidence: []
 
+  - id: AUTH-036
+    kind: security
+    behavior: A public artifact also answers at the short address /review/<artifact id>, which redirects to its current version without caching; an unknown, private, or no-longer-public artifact, and every other path form under it, gets one identical uncached not-found answer.
+    owner: authorization
+    source: {file: artifact-server-product-spec.html, anchor: sharing}
+    acceptance:
+      behavior: {id: AUTH-036-B, description: "Open /review/<public artifact id> signed out and follow a no-store redirect to the current version's content."}
+      failure: {id: AUTH-036-F, description: "An unknown, private, or unpublished artifact id, a malformed id, and trailing-slash or nested forms all receive the same no-store ARTIFACT_NOT_FOUND body, never the application shell or content, while /review and /review/settings routes still serve the application."}
+    deployments: *all
+    status: implementing
+    proof_gap: The acceptance-ID tests prove the redirect, the identical not-found answers, and the unchanged application routes on the local runtime; the other deployment suites do not yet exercise the short address, and no recorded run is attached to these IDs yet.
+    depends_on: [AUTH-003, AUTH-004]
+    evidence: []
+
   - id: AUTH-007
     kind: behavior
     behavior: Changing public content to account required stops new public origin requests, purges supported caches, and warns that downloaded or externally cached copies cannot be recalled.
@@ -1430,7 +1477,7 @@ requirements:
 
   - id: AUTH-008
     kind: security
-    behavior: Every admitted human member can manage artifacts in the installation's projects, except restricted artifacts, which only their owner and administrators manage (AUTH-031), and except every artifact on an installation that turns on owner-scoped management (AUTH-040); service principals act only within explicit capabilities.
+    behavior: Every admitted human member can manage artifacts in the installation's projects, except restricted artifacts, which only their owner and administrators manage (VIS-002), and except every artifact on an installation that turns on owner-scoped management (AUTH-140); service principals act only within explicit capabilities.
     owner: authorization
     source: {file: artifact-server-product-spec.html, anchor: sharing}
     acceptance:
@@ -1600,7 +1647,7 @@ requirements:
     source: {file: artifact-server-product-spec.html, anchor: sharing}
     acceptance:
       behavior: {id: AUTH-018-B, description: "Page across projects, inspect project, artifact, current-version and public-URL context, make one or up to 100 selected links private, retry stale items, and observe one normal visibility action per successful item plus denial of new public origin bytes."}
-      failure: {id: AUTH-018-F, description: "Deny non-administrators and oversized or duplicate bulk requests, preserve per-item stale-version protection, report partial failures without rolling back successful items, and never promise recall of downloaded or external cached copies."}
+      failure: {id: AUTH-018-F, description: "Deny non-administrators and oversized or duplicate bulk requests, reject a stale version or changed access without widening a restriction on the same version, report partial failures without rolling back successful items, and never promise recall of downloaded or external cached copies."}
     deployments: *all
     status: behavior_verified
     depends_on: [AUTH-007, AUTH-008, AUD-001]
@@ -1768,190 +1815,430 @@ requirements:
     evidence: []
 
   - id: AUTH-029
-    kind: behavior
-    behavior: An installation may opt into normal-member admission only after validated browser OIDC login against its configured issuer, with an optional exact email-domain registration list, while preserving first-administrator bootstrap, existing roles, and deactivation.
+    kind: constraint
+    behavior: A generic OIDC installation may bind people by a configured stable subject claim on browser login and MCP alike, require one configured MCP audience instead of <origin>/mcp together with a granted MCP scope, and advertise the scopes MCP clients must request; an issuer that omits code_challenge_methods_supported is accepted while one that lists methods without S256 is refused.
     owner: authorization
-    source: {file: oidc-auto-admission-spec.md, anchor: conformance}
+    source: {file: decisions/0029-oidc-provider-claim-mapping.md, anchor: decision}
     acceptance:
-      behavior: {id: AUTH-029-B, description: "An eligible unknown browser user receives a normal member session, repeat and simultaneous logins reuse one member and binding, exact domains match after normalization, and bootstrap administrators and explicitly admitted users retain their roles and admission rules."}
-      failure: {id: AUTH-029-F, description: "Default-disabled admission, malformed policy configuration, disallowed email domains, another issuer, explicitly unverified email, invalid tokens, and inactive email or subject matches refuse access without creating a member or session; changed email cannot evade deactivation or installation/issuer scope."}
-    deployments: *all
-    status: behavior_verified
-    proof_gap: Local browser, configuration, repository, bearer, and WorkOS boundaries pass; complete packaged deployment verification and issuer-specific production login remain to be recorded.
-    depends_on: [AUTH-001, AUTH-019, AUTH-020, AUTH-021, AUTH-027]
-    evidence:
-      - deployment: local
-        tests: [AUTH-029-B, AUTH-029-F]
-        result: pass
-        run: project/evidence/local-foundation.json
-        recorded_at: "2026-10-09T19:11:51.885780+00:00"
-
-  - id: AUTH-030
-    kind: behavior
-    behavior: Every artifact records its owner, the principal that committed its first version; artifacts that existed before the owner was recorded take the publisher of their version 1.
-    owner: authorization
-    source: {file: decisions/0030-artifact-owner-and-restricted-access.md, anchor: decision}
-    acceptance:
-      behavior: {id: AUTH-030-B, description: "Publish through the browser session, MCP OAuth, and a member-bound API key and observe each creator recorded as owner; upgrade a database without owners and observe every artifact backfilled from its version 1 publisher on every backend."}
-      failure: {id: AUTH-030-F, description: "Republishing, restoring, changing tags or access, and publishing through another member never change the recorded owner, and running the owner migration again never overwrites an owner that is already recorded."}
-    deployments: *all
+      behavior: {id: AUTH-029-B, description: "Against an issuer shaped like Microsoft Entra ID, the protected-resource metadata advertises the configured scopes, browser login binds the configured claim, a changed sub keeps one membership, and an email-less access token naming the configured audience reaches MCP as the same member."}
+      failure: {id: AUTH-029-F, description: "A missing or blank subject claim fails browser login and MCP without members or sessions; tokens naming <origin>/mcp beside a configured audience, ID tokens sharing that audience, and tokens granting no configured MCP scope are refused; a discovery document listing PKCE methods without S256 is refused; partial or malformed claim, audience, and scope configuration, a mutable subject claim such as email or upn, and an audience override without an MCP scope fail startup."}
+    deployments: [local, single_server, kubernetes, aws, gcp]
     status: implementing
-    proof_gap: AUTH-030-B and AUTH-030-F run against the local SQLite server; the Postgres and D1 runtime tests cover recorded owners and the upgrade backfill without deployment-specific evidence.
-    depends_on: [AUTH-001, AUTH-008]
+    proof_gap: Local conformance tests drive a stub issuer shaped like Entra, and a manual run proved Claude Code browser approval against a real Entra tenant. Deployment-specific evidence and an automated real-Entra run are not recorded.
+    depends_on: [AUTH-019, AUTH-021, MCP-013]
     evidence: []
 
-  - id: AUTH-031
-    kind: security
-    behavior: An opt-in restricted access setting limits one artifact to its owner and installation administrators on every surface, while account_required stays the default and account_required and public_link keep their behavior.
-    owner: authorization
-    source: {file: decisions/0030-artifact-owner-and-restricted-access.md, anchor: decision}
-    acceptance:
-      behavior: {id: AUTH-031-B, description: "The owner and an administrator list, search, read, open content, publish, restore, comment, dispatch, and change access of a restricted artifact through HTTP, MCP, and the web interface, and switching back to account_required restores member access."}
-      failure: {id: AUTH-031-F, description: "Other members and service principals, including keys with artifact:read or artifact:manage:any, cannot list, count, search, read, open, publish, restore, comment on, dispatch, obtain git-history credentials for, or change a restricted artifact; direct requests answer not found; content sessions minted before the switch stop serving; and only the owner or an administrator can switch to or from restricted."}
-    deployments: *all
-    status: implementing
-    proof_gap: AUTH-031-B and AUTH-031-F run against the local SQLite server; Postgres and D1 runtime tests cover the listing filter and not-found answers. The git-history credential refusal and the web share dialog have no dedicated test, and no deployment-specific evidence is recorded.
-    depends_on: [AUTH-002, AUTH-030, AUTH-008, SCP-008]
-    evidence: []
-
-  - id: AUTH-033
+  - id: AUTH-133
     kind: security
     behavior: The owner of a restricted artifact or an administrator can share it with named active members, who can find, read, open, compare, and comment on it until the grant is revoked, while only the owner and administrators can change it or choose who sees it.
     owner: authorization
-    source: {file: decisions/0031-restricted-artifacts-shared-with-members.md, anchor: decision}
+    source: {file: decisions/0131-restricted-artifacts-shared-with-members.md, anchor: decision}
     acceptance:
-      behavior: {id: AUTH-033-B, description: "The owner shares a restricted artifact with one member, who lists, searches, reads, opens content, comments on, and dispatches it through a member-bound key; the grant survives a switch to account_required and back, a repeated grant changes nothing, the member directory lists active members to people, an administrator can share anyone's restricted artifact, and revoking ends the member's listing, reads, and open content sessions."}
-      failure: {id: AUTH-033-F, description: "A shared member, even through a key with artifact:manage:any, cannot change access or tags, restore, delete, publish, read the action history, list or change grants, delete another person's thread, or clear threads; other members and service principals cannot find the artifact or its grants and receive the same not-found answer as for a missing artifact; service principals cannot read the member directory; grants to unknown, non-member, or deactivated principals are refused without changing the list; and an idempotency key that already recorded a grant is refused for a revocation with IDEMPOTENCY_CONFLICT on every backend."}
+      behavior: {id: AUTH-133-B, description: "The owner shares a restricted artifact with one member, who lists, searches, reads, opens content, comments on, and dispatches it through a member-bound key; the grant survives a switch to account_required and back, a repeated grant changes nothing, the member directory lists active members to people, an administrator can share anyone's restricted artifact, and revoking ends the member's listing, reads, and open content sessions."}
+      failure: {id: AUTH-133-F, description: "A shared member, even through a key with artifact:manage:any, cannot change access or tags, restore, delete, publish, read the action history, list or change grants, delete another person's thread, or clear threads; other members and service principals cannot find the artifact or its grants and receive the same not-found answer as for a missing artifact; service principals cannot read the member directory; grants to unknown, non-member, or deactivated principals are refused without changing the list; and an idempotency key that already recorded a grant is refused for a revocation with IDEMPOTENCY_CONFLICT on every backend."}
     deployments: *all
     status: implementing
-    proof_gap: AUTH-033-B and AUTH-033-F run against the local SQLite server, and a browser test drives the Review share dialog; the Postgres runtime test covers the grant, listing filter, and revocation on that backend. The D1 grant mutations and git-history credential refusal for shared members have no dedicated test, and no deployment-specific evidence is recorded.
-    depends_on: [AUTH-030, AUTH-031]
+    proof_gap: AUTH-133-B and AUTH-133-F run against the local SQLite server, and a browser test drives the Review share dialog; the Postgres runtime test covers the grant, listing filter, and revocation on that backend. The D1 grant mutations and git-history credential refusal for shared members have no dedicated test, and no deployment-specific evidence is recorded.
+    depends_on: [VIS-001, VIS-002]
     evidence: []
 
-  - id: AUTH-034
+  - id: AUTH-134
     kind: security
     behavior: When the operator opts in, a signed-in member issues, lists, and revokes API keys that act as themselves, within a fixed capability ceiling and the operator's longest lifetime; a key cannot mint, list, or revoke keys, another member's key reads as missing, and deactivating the member revokes every key that acts as them.
     owner: authorization
-    source: {file: decisions/0032-personal-api-keys-and-owner-scoped-capabilities.md, anchor: decision}
+    source: {file: decisions/0132-personal-api-keys-and-owner-scoped-capabilities.md, anchor: decision}
     acceptance:
-      behavior: {id: AUTH-034-B, description: "A member's browser session issues a personal key with the owner-scoped ceiling that authenticates as that member, the member's list shows it and any administrator-issued key bound to them, administrators see it, the session advertises the operator's longest lifetime, revoking either key ends it at once, compact serving and the Worker read the two settings from the environment, and the Settings screen issues, shows once, and revokes a key."}
-      failure: {id: AUTH-034-F, description: "Capabilities beyond the ceiling are refused with AUTHORIZATION_DENIED and lifetimes past the operator's limit or in the past with IDENTITY_CONFLICT, a request naming another member is malformed, none of them creates a key; a key cannot list, issue, or reach administrator key routes; another member's revocation answers not found and leaves the key working; deactivation revokes the key; with the setting off, issuance is refused and discovery reports null; malformed settings fail startup."}
+      behavior: {id: AUTH-134-B, description: "A member's browser session issues a personal key with the owner-scoped ceiling that authenticates as that member, the member's list shows it and any administrator-issued key bound to them, administrators see it, the session advertises the operator's longest lifetime, revoking either key ends it at once, compact serving and the Worker read the two settings from the environment, and the Settings screen issues, shows once, and revokes a key."}
+      failure: {id: AUTH-134-F, description: "Capabilities beyond the ceiling are refused with AUTHORIZATION_DENIED and lifetimes past the operator's limit or in the past with IDENTITY_CONFLICT, a request naming another member is malformed, none of them creates a key; a key cannot list, issue, or reach administrator key routes; another member's revocation answers not found and leaves the key working; deactivation revokes the key; with the setting off, issuance is refused and discovery reports null; malformed settings fail startup."}
     deployments: *all
     status: implementing
-    proof_gap: AUTH-034-B and AUTH-034-F run against the local SQLite server, through the compact CLI start, and in a browser test of the Settings screen; the Postgres runtime test issues a key on one replica, uses it on another, and revokes it there. The Worker test proves discovery, listing, and malformed settings on D1, but browser-session mutations do not pass the local Worker harness, so issuance and revocation on D1 have no test. No deployment-specific evidence is recorded.
-    depends_on: [AUTH-008, AUTH-009, AUTH-030]
+    proof_gap: AUTH-134-B and AUTH-134-F run against the local SQLite server, through the compact CLI start, and in a browser test of the Settings screen; the Postgres runtime test issues a key on one replica, uses it on another, and revokes it there. The Worker test proves discovery, listing, and malformed settings on D1, but browser-session mutations do not pass the local Worker harness, so issuance and revocation on D1 have no test. No deployment-specific evidence is recorded.
+    depends_on: [AUTH-008, AUTH-009, VIS-001]
+    evidence: []
+
+  - id: AUTH-135
+    kind: security
+    behavior: The artifact:publish:own and artifact:manage:own capabilities let a member-bound key publish, capture, relink, restore, tag, change access of, share, delete, and read the history of only the artifacts its member owns, and are refused on service keys.
+    owner: authorization
+    source: {file: decisions/0132-personal-api-keys-and-owner-scoped-capabilities.md, anchor: decision}
+    acceptance:
+      behavior: {id: AUTH-135-B, description: "A key holding both owner-scoped capabilities publishes a new version of, tags, changes access of, restores, and deletes an artifact its member created, and the policy allows its member's artifacts while it prepares uploads and discovers projects."}
+      failure: {id: AUTH-135-F, description: "Personal and administrator-issued member keys with the owner-scoped capabilities cannot publish to, tag, change access of, restore, delete, or relink a colleague's artifact or one no member owns, and the artifact is unchanged; a service principal never counts as an owner; without the owner-scoped capability a key cannot change even its own artifact; owning an artifact grants no reading or creation without the capability."}
+    deployments: *all
+    status: implementing
+    proof_gap: AUTH-135-B and AUTH-135-F run against the local SQLite server and the authorization policy; the checks live in the backend-independent application layer, and the Postgres runtime test proves the capabilities round-trip through that backend. No deployment-specific evidence is recorded.
+    depends_on: [AUTH-008, VIS-001]
+    evidence: []
+
+  - id: AUTH-136
+    kind: security
+    behavior: A key bound to a member and holding agent:connect, including a personal key, registers, claims, reports on, beacons, and disconnects agents that belong to that member; keys without the capability, other members' keys, and browser sessions cannot.
+    owner: authorization
+    source: {file: decisions/0133-member-keys-connect-agents.md, anchor: decision}
+    acceptance:
+      behavior: {id: AUTH-136-B, description: "A member's personal key registers an agent, claims the bundle the member sent it from the browser for their own restricted artifact, beacons, publishes a new version of that artifact, and reports delivered; another of the member's keys reaches the same agent; an administrator-issued key bound to another member connects that member's own agent."}
+      failure: {id: AUTH-136-F, description: "The member's key without agent:connect cannot register, claim, or beacon; another member's key cannot claim from, beacon, or disconnect the agent, and its registration under the same connection key is a separate agent; the member's browser session cannot register; and once the member is deactivated the key cannot claim."}
+    deployments: *all
+    status: implementing
+    proof_gap: AUTH-136-B and AUTH-136-F run against the local SQLite server, and the authorization policy test refuses a session that lists the capability; the rule lives in the backend-independent application layer. No deployment-specific evidence is recorded.
+    depends_on: [DSP-002, AUTH-134]
+    evidence: []
+
+  - id: AUTH-137
+    kind: security
+    behavior: With a configured idle window, use renews a live browser session one idle window past the use, at most hourly and only forward, and the browser cookies follow; an idle, revoked, or deactivated member's session is not renewed, and without the setting sessions keep their fixed lifetime.
+    owner: authorization
+    source: {file: decisions/0134-sliding-browser-sessions.md, anchor: decision}
+    acceptance:
+      behavior: {id: AUTH-137-B, description: "With a seven-day idle window, a session used inside the hourly step is left alone, a later use moves its stored expiry and both re-issued cookies seven days past that use on a non-cacheable response, the same cookie values then work past the original expiry and still authorize a mutation, and a renewing logout keeps its cleared cookies."}
+      failure: {id: AUTH-137-F, description: "A session idle for a full window, one revoked in shared storage, and one whose member is deactivated are refused without a stored renewal; storage refuses to renew a revoked, expired, or foreign-installation session or to move an expiry earlier; without the setting a used session still ends after twelve hours; and an idle window outside whole days from 1 to 365 fails startup."}
+    deployments: *all
+    status: implementing
+    proof_gap: AUTH-137-B and AUTH-137-F run against the local SQLite server with a controlled clock and the SQLite repository; the Postgres repository runs the same storage contract in the external-storage runtime suite; the Cloudflare Worker renews an aged D1 session end to end and refuses a malformed setting; compact serving refuses a malformed setting. Helm does not render the setting, and no deployment-specific evidence is recorded.
+    depends_on: [AUTH-010, AUTH-022, AUTH-027]
+    evidence: []
+
+  - id: AUTH-138
+    kind: behavior
+    behavior: A person's browser that opens a private latest link or exact-version address without a session is sent through this installation's sign-in and back to that link, and a signed-in reader receives that version's one-time content bootstrap; programs, embedded resources, a browser whose content cookie did not stick, and people without access get no redirect loop, bootstrap, or private bytes.
+    owner: authorization
+    source: {file: decisions/0135-private-links-sign-in.md, anchor: decision}
+    acceptance:
+      behavior: {id: AUTH-138-B, description: "A signed-out browser opening a private latest link signs in through a real stub OIDC provider and returns to that link, which then opens the current version through a bootstrap; an exact-version file opened from elsewhere goes through the application origin and sign-in back to the same file of the same version, also after a newer version is published; a public latest link still opens without sign-in; and a local owner's fresh browser is sent to the management application, which creates its session and resumes the link."}
+      failure: {id: AUTH-138-F, description: "Programs, image and frame loads, and HEAD requests keep 401 CONTENT_NOT_PUBLIC without a redirect; a navigation from the same version host or without fetch metadata gets a non-cacheable sign-in page instead of another redirect and no private bytes; a forged session counts as signed out; a member without access to a restricted artifact gets ARTIFACT_NOT_FOUND and no bootstrap from both routes; and unknown or malformed version hosts issue nothing."}
+    deployments: *all
+    status: implementing
+    proof_gap: AUTH-138-B and AUTH-138-F run against the local SQLite server in private-team mode with a stub OIDC provider and in local-owner mode, and a Chromium run opens both links from a fresh profile in local-owner mode. No private-team browser run, Postgres or D1 run, or deployment-specific evidence is recorded.
+    depends_on: [AUTH-002, AUTH-014, AUTH-015, AUTH-019, AUTH-026]
+    evidence: []
+
+  - id: AUTH-142
+    kind: behavior
+    behavior: A person's browser whose sign-in this installation refuses, whose sign-in did not finish, or whose private link names nothing the viewer can see gets a short non-cacheable HTML page saying what happened and what to do; programs, embedded resources, and HEAD requests keep the JSON error and status, and a restricted artifact's page is indistinguishable from a missing one's.
+    owner: authorization
+    source: {file: decisions/0143-browser-failure-pages.md, anchor: decision}
+    acceptance:
+      behavior: {id: AUTH-142-B, description: "A person outside the admitted domains signs in through a real stub OIDC provider from a private link and gets a 403 page telling them to ask an administrator, with no session cookie; an unverified email gets the same page; a signed-in member opening a restricted artifact from the latest link or the exact-version route gets a 404 page telling them to check the link or ask for access; a replayed callback and a failing provider get a sign-in-did-not-finish page with a link to sign in again; every page is private, no-store, text/html, has a closed Content-Security-Policy, and shows no error code, artifact ID, token, title, or email."}
+      failure: {id: AUTH-142-F, description: "For a signed-in member, a restricted artifact, a missing artifact, a restricted version, an unknown version, and a malformed version token answer document navigations with the same status, body bytes, and headers apart from Date; programs, image and frame loads, JSON requests, and HEAD keep ARTIFACT_NOT_FOUND, INVALID_INPUT, or IDENTITY_ADMISSION_DENIED as JSON with their status; a session due for renewal is renewed the same way for a restricted and a missing artifact, so status, body, headers, and cookie names stay equal for a browser and a program; and a refused person receives no session, so the private link still sends them to sign in."}
+    deployments: *all
+    status: implementing
+    proof_gap: AUTH-142-B and AUTH-142-F run against the local SQLite server in private-team mode with a stub OIDC provider driven over real HTTP, with browser requests sent as raw HTTP carrying document-navigation headers. No Chromium run, Keycloak run, Postgres or D1 run, or deployment-specific evidence is recorded. The JSON answer of a program asking the exact-version route still tells ARTIFACT_NOT_FOUND for a restricted version from VERSION_NOT_FOUND for an unknown one; this requirement covers only the browser page.
+    depends_on: [AUTH-019, VIS-002, AUTH-138]
+    evidence: []
+
+  - id: AUTH-139
+    kind: security
+    behavior: A key holding agent:dispatch sends dispatches with its principal's reach and cancels only the dispatches its principal sent; without the capability a key cannot send or cancel, and the capability does not reach bulk comment clearing.
+    owner: authorization
+    source: {file: decisions/0137-keys-send-dispatches.md, anchor: decision}
+    acceptance:
+      behavior: {id: AUTH-139-B, description: "A member's personal key holding agent:dispatch sends a thread of the member's restricted artifact and of a colleague's restricted artifact shared with the member, recorded with the member as sender, and cancels both its own send and one the member made from the browser; a service key an administrator gave only agent:dispatch sends and cancels a thread of an account-required artifact as itself."}
+      failure: {id: AUTH-139-F, description: "The member's key issued without agent:dispatch cannot send or cancel; with it, a thread of a colleague's restricted artifact not shared with the member is refused as missing, a colleague's dispatch cannot be canceled and stays queued, and bulk comment clearing is refused; a service key with the capability is refused a thread of a restricted artifact."}
+    deployments: *all
+    status: implementing
+    proof_gap: AUTH-139-B and AUTH-139-F run against the local SQLite server through a stub OIDC provider; the rule lives in the backend-independent application layer, and Postgres and D1 only parse the new capability name. The personal-key dialog's unselected default is checked by the AUTH-134 browser test; the administrator dialog is not driven in a browser. No deployment-specific evidence is recorded.
+    depends_on: [DSP-010, AUTH-134, AUTH-136, DSP-115]
+    evidence: []
+
+  - id: AUTH-140
+    kind: security
+    behavior: With owner-scoped management on, a person's own session publishes to, restores, tags, changes access of, deletes, reads the history of, and bulk-clears the threads of only artifacts that person owns; administrators manage every artifact; other members keep reading, commenting, and resolving; with the setting off AUTH-008 is unchanged.
+    owner: authorization
+    source: {file: decisions/0138-owner-scoped-member-management.md, anchor: decision}
+    acceptance:
+      behavior: {id: AUTH-140-B, description: "With the setting on, the session reports it; the owner's browser session tags, opens to a public link, reads the history of, bulk-clears, restores, and deletes their own artifact; an administrator's session tags and deletes a colleague's; a colleague reads, comments on, and resolves threads of it; at the policy, the owner and administrators publish versions and clear threads, and a member key keeps its owner-scoped capability."}
+      failure: {id: AUTH-140-F, description: "With the setting on, a colleague's browser session is refused tagging, access changes, restore, deletion, the action history, and bulk clearing of another member's artifact with AUTHORIZATION_DENIED, and the artifact is unchanged; an artifact no member owns is refused to a member and allowed to an administrator; at the policy a colleague cannot publish a version or clear threads; with the setting off the same colleague manages (AUTH-008); the setting accepts only true or false."}
+    deployments: *all
+    status: implementing
+    proof_gap: AUTH-140-B and AUTH-140-F run against the local SQLite server through a stub OIDC provider and against the authorization policy; the rule lives in the backend-independent application layer and needs no storage change. Publishing a version from a browser session is proved at the policy, not over HTTP. The Review controls hidden for a colleague's artifact are not driven in a browser. No deployment-specific evidence is recorded.
+    depends_on: [AUTH-008, VIS-001, AUTH-135]
+    evidence: []
+
+  - id: AUTH-141
+    kind: security
+    behavior: Owner and publisher attribution reveals a member's email only to readers who are people; a service key reads names without emails.
+    owner: authorization
+    source: {file: decisions/0140-principal-attribution.md, anchor: decision}
+    acceptance:
+      behavior: {id: AUTH-141-B, description: "A member's personal key reads another member's artifact and receives the owner's name and email."}
+      failure: {id: AUTH-141-F, description: "A service key reads the same artifact and receives the owner's and the publisher's names with email null."}
+    deployments: *all
+    status: implementing
+    proof_gap: AUTH-141-B and AUTH-141-F run against the local SQLite server through a stub OIDC provider; the rule lives in the backend-independent application layer. MCP labels carry no email by construction and are not separately tested. No deployment-specific evidence is recorded.
+    depends_on: [VIS-001, AUTH-134]
+    evidence: []
+
+  - id: AUTH-030
+    kind: behavior
+    behavior: Installation administration can reactivate a deactivated member, restoring sign-in eligibility while sessions and API keys revoked by the deactivation stay revoked.
+    owner: authorization
+    source: {file: local-owner-and-private-team-access-spec.md, anchor: conformance-requirements}
+    acceptance:
+      behavior: {id: AUTH-030-B, description: "Deactivate a member, reactivate them through installation administration, and confirm they are active again while their previously revoked API key still fails authentication."}
+      failure: {id: AUTH-030-F, description: "Refuse member reactivation from a non-administrator principal and reactivation of an unknown member without changing membership state."}
+    deployments: *all
+    status: behavior_verified
+    depends_on: [AUTH-001, AUTH-028]
+    evidence:
+      - deployment: local
+        tests: [AUTH-030-B, AUTH-030-F]
+        result: pass
+        run: project/evidence/local-foundation.json
+        recorded_at: "2026-12-07T23:41:15.942Z"
+
+  - id: AUTH-031
+    kind: behavior
+    behavior: Installation administration can edit a member's display name, and the new name serves on the member list and subsequent attribution surfaces.
+    owner: authorization
+    source: {file: local-owner-and-private-team-access-spec.md, anchor: conformance-requirements}
+    acceptance:
+      behavior: {id: AUTH-031-B, description: "Rename a member through installation administration and confirm the member list serves the new display name."}
+      failure: {id: AUTH-031-F, description: "Refuse display-name edits from a non-administrator principal and edits without a valid non-empty display name."}
+    deployments: *all
+    status: behavior_verified
+    depends_on: [AUTH-001]
+    evidence:
+      - deployment: local
+        tests: [AUTH-031-B, AUTH-031-F]
+        result: pass
+        run: project/evidence/local-foundation.json
+        recorded_at: "2026-12-07T23:41:15.942Z"
+
+  - id: AUTH-032
+    kind: behavior
+    behavior: Installation administration can change a member's role between member and administrator without leaving the installation without an active administrator; local-owner mode cannot change its stable local administrator's role.
+    owner: authorization
+    source: {file: local-owner-and-private-team-access-spec.md, anchor: conformance-requirements}
+    acceptance:
+      behavior: {id: AUTH-032-B, description: "Promote a member to administrator and demote another administrator to member while at least one active administrator remains."}
+      failure: {id: AUTH-032-F, description: "Refuse role changes from a non-administrator principal, current-member self role changes, local-owner administrator role changes, and demotions that would remove the last active administrator, including from a stale session after another replica demoted the acting administrator."}
+    deployments: *all
+    status: behavior_verified
+    depends_on: [AUTH-001, AUTH-028]
+    evidence:
+      - deployment: local
+        tests: [AUTH-032-B, AUTH-032-F]
+        result: pass
+        run: project/evidence/local-foundation.json
+        recorded_at: "2026-12-07T23:41:15.942Z"
+
+  - id: AUTH-033
+    kind: constraint
+    behavior: An operator can set the absolute browser session lifetime to a whole number of hours from 1 through 720; the lifetime defaults to 12 hours, sets both the stored session expiry and the session cookie Expires, and is never extended by use or replaced by an idle timeout.
+    owner: authorization
+    source: {file: decisions/0004-installation-identity-and-login.md, anchor: decision}
+    acceptance:
+      behavior: {id: AUTH-033-B, description: "Sign in with no configured lifetime and observe a 12-hour cookie Expires; restart with a configured lifetime and observe the cookie Expires at that lifetime, the session accepted just before it, and the session refused just after it."}
+      failure: {id: AUTH-033-F, description: "An out-of-range, fractional, negative, empty, or malformed lifetime refuses compact and external-storage startup, Cloudflare Worker runtime initialization, and shared cloud deployment input before any provider write."}
+    deployments: *external_storage
+    status: implementing
+    proof_gap: The local HTTP test proves the default and configured cookie Expires and session expiry, and the Node test proves compact start-compact and external-storage configuration refusal. The shared deployment-contract test refuses out-of-range and fractional input, the Cloudflare manifest test carries the value into the Worker environment, and a local Worker test refuses initialization with an out-of-range or malformed value. No deployment has recorded evidence of a configured lifetime reaching the session cookie, and no runtime test drives the Helm, Compose, AWS, or GCP wiring or a configured lifetime through a completed Worker login.
+    depends_on: [AUTH-010, AUTH-022, AUTH-025]
+    evidence: []
+
+  - id: AUTH-034
+    kind: behavior
+    behavior: A browser whose identity-provider sign-in resolves to a person this installation does not admit sees an application page that says who can give access, repeats no request or provider detail, and offers a fresh sign-in that asks the provider to let the person choose another account; API and MCP clients keep the IDENTITY_ADMISSION_DENIED JSON error, and the normal sign-in path does not force account selection.
+    owner: authorization
+    source: {file: oidc-interactive-login-spec.md, anchor: refused-browser-sign-in}
+    acceptance:
+      behavior: {id: AUTH-034-B, description: "Sign in through a real stub OIDC provider as an unadmitted person, receive the 403 HTML refusal page of AUTH-142 with a same-origin different-account link, follow it to a new authorization request carrying prompt=select_account with fresh state and nonce, and complete sign-in as an admitted person at the application home."}
+      failure: {id: AUTH-034-F, description: "An email or returnTo carrying HTML never reaches the page; JSON, header-less, and non-navigation script clients keep the exact JSON error without the email; unsupported prompt values are refused before any provider redirect; no member, binding, or session is created for the refused person."}
+    deployments: *all
+    status: implementing
+    proof_gap: The Node conformance test proves the refusal page, the account switch, the JSON contract, and fail-closed admission against a real stub OIDC provider; the Cloudflare Worker test proves only that the shared HTTP application forwards prompt=select_account to a generic OIDC issuer. WorkOS AuthKit has no documented select_account prompt, so its account switch sends the documented max_age=0 instead, proved only at the authorization-URL level. No deployment evidence run is recorded yet.
+    depends_on: [AUTH-019, AUTH-020]
     evidence: []
 
   - id: AUTH-035
     kind: security
-    behavior: The artifact:publish:own and artifact:manage:own capabilities let a member-bound key publish, capture, relink, restore, tag, change access of, share, delete, and read the history of only the artifacts its member owns, and are refused on service keys.
+    behavior: A member signed in through an interactive browser session can list the managed API keys issued to them and rotate one of their own active keys with the same rotation semantics administrators get; they never see or rotate service keys or other members' keys, cannot issue or revoke keys, and no API key or other bearer credential can rotate or list keys as that member.
     owner: authorization
-    source: {file: decisions/0032-personal-api-keys-and-owner-scoped-capabilities.md, anchor: decision}
+    source: {file: single-application-administration-spec.md, anchor: api-keys}
     acceptance:
-      behavior: {id: AUTH-035-B, description: "A key holding both owner-scoped capabilities publishes a new version of, tags, changes access of, restores, and deletes an artifact its member created, and the policy allows its member's artifacts while it prepares uploads and discovers projects."}
-      failure: {id: AUTH-035-F, description: "Personal and administrator-issued member keys with the owner-scoped capabilities cannot publish to, tag, change access of, restore, delete, or relink a colleague's artifact or one no member owns, and the artifact is unchanged; a service principal never counts as an owner; without the owner-scoped capability a key cannot change even its own artifact; owning an artifact grants no reading or creation without the capability."}
+      behavior: {id: AUTH-035-B, description: "A member's browser session lists exactly their own keys and rotates one; the replacement keeps the name, owner, capabilities, expiry, and original authorizer with rotatedFromId set, the old secret stops at once, the new secret works, and an administrator still lists every key and rotates any active key."}
+      failure: {id: AUTH-035-F, description: "A member gets 404 for another member's key, a service key, and an unknown key, 409 for their own revoked or expired key, and 403 for issue and revoke; the member's own API key, a direct-human OAuth or OIDC bearer, a service key, and the installation token cannot list or rotate the member's keys; a member deactivated by another replica behind a warm session cache is refused, and same-process deactivation ends the session."}
     deployments: *all
-    status: implementing
-    proof_gap: AUTH-035-B and AUTH-035-F run against the local SQLite server and the authorization policy; the checks live in the backend-independent application layer, and the Postgres runtime test proves the capabilities round-trip through that backend. No deployment-specific evidence is recorded.
-    depends_on: [AUTH-008, AUTH-030]
-    evidence: []
-
-  - id: AUTH-036
-    kind: security
-    behavior: A key bound to a member and holding agent:connect, including a personal key, registers, claims, reports on, beacons, and disconnects agents that belong to that member; keys without the capability, other members' keys, and browser sessions cannot.
-    owner: authorization
-    source: {file: decisions/0033-member-keys-connect-agents.md, anchor: decision}
-    acceptance:
-      behavior: {id: AUTH-036-B, description: "A member's personal key registers an agent, claims the bundle the member sent it from the browser for their own restricted artifact, beacons, publishes a new version of that artifact, and reports delivered; another of the member's keys reaches the same agent; an administrator-issued key bound to another member connects that member's own agent."}
-      failure: {id: AUTH-036-F, description: "The member's key without agent:connect cannot register, claim, or beacon; another member's key cannot claim from, beacon, or disconnect the agent, and its registration under the same connection key is a separate agent; the member's browser session cannot register; and once the member is deactivated the key cannot claim."}
-    deployments: *all
-    status: implementing
-    proof_gap: AUTH-036-B and AUTH-036-F run against the local SQLite server, and the authorization policy test refuses a session that lists the capability; the rule lives in the backend-independent application layer. No deployment-specific evidence is recorded.
-    depends_on: [DSP-002, AUTH-034]
-    evidence: []
+    status: behavior_verified
+    depends_on: [AUTH-009, AUTH-030]
+    evidence:
+      - deployment: local
+        tests: [AUTH-035-B, AUTH-035-F]
+        result: pass
+        run: project/evidence/local-foundation.json
+        recorded_at: "2026-12-13T15:34:05.644Z"
 
   - id: AUTH-037
     kind: security
-    behavior: With a configured idle window, use renews a live browser session one idle window past the use, at most hourly and only forward, and the browser cookies follow; an idle, revoked, or deactivated member's session is not renewed, and without the setting sessions keep their fixed lifetime.
+    behavior: An installation may opt in to admitting a person as a member after a validated OIDC browser login against its configured issuer, only when the ID token asserts email_verified exactly true and the email domain is on the optional exact list; automatic admission never grants administrator, never reactivates a deactivated member, never runs before the bootstrap administrator or on MCP, WorkOS, or local-owner paths, and is off by default.
     owner: authorization
-    source: {file: decisions/0034-sliding-browser-sessions.md, anchor: decision}
+    source: {file: oidc-auto-admission-spec.md, anchor: conformance}
     acceptance:
-      behavior: {id: AUTH-037-B, description: "With a seven-day idle window, a session used inside the hourly step is left alone, a later use moves its stored expiry and both re-issued cookies seven days past that use on a non-cacheable response, the same cookie values then work past the original expiry and still authorize a mutation, and a renewing logout keeps its cleared cookies."}
-      failure: {id: AUTH-037-F, description: "A session idle for a full window, one revoked in shared storage, and one whose member is deactivated are refused without a stored renewal; storage refuses to renew a revoked, expired, or foreign-installation session or to move an expiry earlier; without the setting a used session still ends after twelve hours; and an idle window outside whole days from 1 to 365 fails startup."}
+      behavior: {id: AUTH-037-B, description: "With the policy enabled, an unknown person whose ID token asserts email_verified true completes a real signed browser OIDC login, receives a member session and never an administrator one, and a repeat login reuses the same member and binding."}
+      failure: {id: AUTH-037-F, description: "With the policy and a domain list enabled, an absent or false email_verified claim, the string \"true\", an unlisted domain, and subdomain, prefix, suffix, and quoted-local-part domain tricks are each refused without creating a member, binding, or session."}
     deployments: *all
-    status: implementing
-    proof_gap: AUTH-037-B and AUTH-037-F run against the local SQLite server with a controlled clock and the SQLite repository; the Postgres repository runs the same storage contract in the external-storage runtime suite; the Cloudflare Worker renews an aged D1 session end to end and refuses a malformed setting; compact serving refuses a malformed setting. Helm does not render the setting, and no deployment-specific evidence is recorded.
-    depends_on: [AUTH-010, AUTH-022, AUTH-027]
-    evidence: []
-
-  - id: AUTH-038
-    kind: behavior
-    behavior: A person's browser that opens a private latest link or exact-version address without a session is sent through this installation's sign-in and back to that link, and a signed-in reader receives that version's one-time content bootstrap; programs, embedded resources, a browser whose content cookie did not stick, and people without access get no redirect loop, bootstrap, or private bytes.
-    owner: authorization
-    source: {file: decisions/0035-private-links-sign-in.md, anchor: decision}
-    acceptance:
-      behavior: {id: AUTH-038-B, description: "A signed-out browser opening a private latest link signs in through a real stub OIDC provider and returns to that link, which then opens the current version through a bootstrap; an exact-version file opened from elsewhere goes through the application origin and sign-in back to the same file of the same version, also after a newer version is published; a public latest link still opens without sign-in; and a local owner's fresh browser is sent to the management application, which creates its session and resumes the link."}
-      failure: {id: AUTH-038-F, description: "Programs, image and frame loads, and HEAD requests keep 401 CONTENT_NOT_PUBLIC without a redirect; a navigation from the same version host or without fetch metadata gets a non-cacheable sign-in page instead of another redirect and no private bytes; a forged session counts as signed out; a member without access to a restricted artifact gets ARTIFACT_NOT_FOUND and no bootstrap from both routes; and unknown or malformed version hosts issue nothing."}
-    deployments: *all
-    status: implementing
-    proof_gap: AUTH-038-B and AUTH-038-F run against the local SQLite server in private-team mode with a stub OIDC provider and in local-owner mode, and a Chromium run opens both links from a fresh profile in local-owner mode. No private-team browser run, Postgres or D1 run, or deployment-specific evidence is recorded.
-    depends_on: [AUTH-002, AUTH-014, AUTH-015, AUTH-019, AUTH-026]
-    evidence: []
-
-  - id: AUTH-042
-    kind: behavior
-    behavior: A person's browser whose sign-in this installation refuses, whose sign-in did not finish, or whose private link names nothing the viewer can see gets a short non-cacheable HTML page saying what happened and what to do; programs, embedded resources, and HEAD requests keep the JSON error and status, and a restricted artifact's page is indistinguishable from a missing one's.
-    owner: authorization
-    source: {file: decisions/0043-browser-failure-pages.md, anchor: decision}
-    acceptance:
-      behavior: {id: AUTH-042-B, description: "A person outside the admitted domains signs in through a real stub OIDC provider from a private link and gets a 403 page telling them to ask an administrator, with no session cookie; an unverified email gets the same page; a signed-in member opening a restricted artifact from the latest link or the exact-version route gets a 404 page telling them to check the link or ask for access; a replayed callback and a failing provider get a sign-in-did-not-finish page with a link to sign in again; every page is private, no-store, text/html, has a closed Content-Security-Policy, and shows no error code, artifact ID, token, title, or email."}
-      failure: {id: AUTH-042-F, description: "For a signed-in member, a restricted artifact, a missing artifact, a restricted version, an unknown version, and a malformed version token answer document navigations with the same status, body bytes, and headers apart from Date; programs, image and frame loads, JSON requests, and HEAD keep ARTIFACT_NOT_FOUND, INVALID_INPUT, or IDENTITY_ADMISSION_DENIED as JSON with their status; a session due for renewal is renewed the same way for a restricted and a missing artifact, so status, body, headers, and cookie names stay equal for a browser and a program; and a refused person receives no session, so the private link still sends them to sign in."}
-    deployments: *all
-    status: implementing
-    proof_gap: AUTH-042-B and AUTH-042-F run against the local SQLite server in private-team mode with a stub OIDC provider driven over real HTTP, with browser requests sent as raw HTTP carrying document-navigation headers. No Chromium run, Keycloak run, Postgres or D1 run, or deployment-specific evidence is recorded. The JSON answer of a program asking the exact-version route still tells ARTIFACT_NOT_FOUND for a restricted version from VERSION_NOT_FOUND for an unknown one; this requirement covers only the browser page.
-    depends_on: [AUTH-019, AUTH-031, AUTH-038]
-    evidence: []
-
-  - id: AUTH-039
-    kind: security
-    behavior: A key holding agent:dispatch sends dispatches with its principal's reach and cancels only the dispatches its principal sent; without the capability a key cannot send or cancel, and the capability does not reach bulk comment clearing.
-    owner: authorization
-    source: {file: decisions/0037-keys-send-dispatches.md, anchor: decision}
-    acceptance:
-      behavior: {id: AUTH-039-B, description: "A member's personal key holding agent:dispatch sends a thread of the member's restricted artifact and of a colleague's restricted artifact shared with the member, recorded with the member as sender, and cancels both its own send and one the member made from the browser; a service key an administrator gave only agent:dispatch sends and cancels a thread of an account-required artifact as itself."}
-      failure: {id: AUTH-039-F, description: "The member's key issued without agent:dispatch cannot send or cancel; with it, a thread of a colleague's restricted artifact not shared with the member is refused as missing, a colleague's dispatch cannot be canceled and stays queued, and bulk comment clearing is refused; a service key with the capability is refused a thread of a restricted artifact."}
-    deployments: *all
-    status: implementing
-    proof_gap: AUTH-039-B and AUTH-039-F run against the local SQLite server through a stub OIDC provider; the rule lives in the backend-independent application layer, and Postgres and D1 only parse the new capability name. The personal-key dialog's unselected default is checked by the AUTH-034 browser test; the administrator dialog is not driven in a browser. No deployment-specific evidence is recorded.
-    depends_on: [DSP-010, AUTH-034, AUTH-036, DSP-015]
-    evidence: []
+    status: behavior_verified
+    proof_gap: "Local SQLite conformance tests prove both acceptance IDs. AUTH-037-prefixed tests also cover default-off, malformed configuration, inactive members staying inactive, simultaneous first logins, and the bearer and WorkOS boundaries. A Postgres replica test (Docker, CI only) and a Cloudflare Worker D1 test cover the same admission. No packaged deployment evidence and no login against a real issuer are recorded."
+    depends_on: [AUTH-001, AUTH-019, AUTH-020, AUTH-021, AUTH-027, AUTH-034]
+    evidence:
+      - deployment: local
+        tests: [AUTH-037-B, AUTH-037-F]
+        result: pass
+        run: project/evidence/local-foundation.json
+        recorded_at: "2026-12-14T01:04:59.392Z"
 
   - id: AUTH-040
     kind: security
-    behavior: With owner-scoped management on, a person's own session publishes to, restores, tags, changes access of, deletes, reads the history of, and bulk-clears the threads of only artifacts that person owns; administrators manage every artifact; other members keep reading, commenting, and resolving; with the setting off AUTH-008 is unchanged.
+    behavior: With generic OIDC issuer group roles configured, each browser sign-in and each OIDC MCP access token admits, restores, promotes, or demotes the person to the role their reported groups grant, an administrator group outranking a member group; a reported groups claim with no configured group refuses admission and deactivates an active member.
     owner: authorization
-    source: {file: decisions/0038-owner-scoped-member-management.md, anchor: decision}
+    source: {file: oidc-interactive-login-spec.md, anchor: issuer-group-roles}
     acceptance:
-      behavior: {id: AUTH-040-B, description: "With the setting on, the session reports it; the owner's browser session tags, opens to a public link, reads the history of, bulk-clears, restores, and deletes their own artifact; an administrator's session tags and deletes a colleague's; a colleague reads, comments on, and resolves threads of it; at the policy, the owner and administrators publish versions and clear threads, and a member key keeps its owner-scoped capability."}
-      failure: {id: AUTH-040-F, description: "With the setting on, a colleague's browser session is refused tagging, access changes, restore, deletion, the action history, and bulk clearing of another member's artifact with AUTHORIZATION_DENIED, and the artifact is unchanged; an artifact no member owns is refused to a member and allowed to an administrator; at the policy a colleague cannot publish a version or clear threads; with the setting off the same colleague manages (AUTH-008); the setting accepts only true or false."}
-    deployments: *all
+      behavior: {id: AUTH-040-B, description: "Through a real stub OIDC provider, groups admit an administrator and a member, a later sign-in promotes one and demotes the other while an open session follows its member's role, and a person who leaves every group and rejoins returns as the same member."}
+      failure: {id: AUTH-040-F, description: "A person whose ID token does not assert email_verified true is not admitted through groups; a person whose reported groups name no configured group is refused with IDENTITY_ADMISSION_DENIED, deactivated, and signed out with no cookie issued; the bootstrap email admits no one outside the groups; a groups claim that is not a list of strings fails as IDENTITY_PROVIDER_FAILURE without creating a member."}
+    deployments: [single_server, kubernetes]
     status: implementing
-    proof_gap: AUTH-040-B and AUTH-040-F run against the local SQLite server through a stub OIDC provider and against the authorization policy; the rule lives in the backend-independent application layer and needs no storage change. Publishing a version from a browser session is proved at the policy, not over HTTP. The Review controls hidden for a colleague's artifact are not driven in a browser. No deployment-specific evidence is recorded.
-    depends_on: [AUTH-008, AUTH-030, AUTH-035]
+    proof_gap: Node conformance tests prove browser sign-in against a real stub OIDC provider and MCP tokens against a real stub issuer on compact storage; the full-gate Keycloak run proves a real Group Membership mapper names groups as configured. No Postgres-backed sign-in with group roles and no deployment evidence run is recorded yet.
+    depends_on: [AUTH-019, AUTH-028]
     evidence: []
 
   - id: AUTH-041
     kind: security
-    behavior: Owner and publisher attribution reveals a member's email only to readers who are people; a service key reads names without emails.
+    behavior: Under issuer group roles, a browser sign-in or MCP access token that carries no groups claim reports no group information; an active member keeps their role and status, and no one is admitted or restored on it.
     owner: authorization
-    source: {file: decisions/0040-principal-attribution.md, anchor: decision}
+    source: {file: oidc-interactive-login-spec.md, anchor: issuer-group-roles}
     acceptance:
-      behavior: {id: AUTH-041-B, description: "A member's personal key reads another member's artifact and receives the owner's name and email."}
-      failure: {id: AUTH-041-F, description: "A service key reads the same artifact and receives the owner's and the publisher's names with email null."}
+      behavior: {id: AUTH-041-B, description: "An active administrator and an active member each sign in without the groups claim and keep their role, status, and member records unchanged."}
+      failure: {id: AUTH-041-F, description: "Without the groups claim, the bootstrap email on an empty installation, an unknown person, and a member deactivated by their groups are each refused, and no member is created or restored."}
+    deployments: [single_server, kubernetes]
+    status: implementing
+    proof_gap: Node conformance tests prove the browser path and the MCP path on compact storage. No deployment evidence run is recorded yet.
+    depends_on: [AUTH-040]
+    evidence: []
+
+  - id: AUTH-042
+    kind: security
+    behavior: Issuer group mapping, at sign-in and in directory sync, never demotes or deactivates the last active administrator and never changes the local-owner administrator; those members keep their role and status, and the last administrator can still sign in.
+    owner: authorization
+    source: {file: oidc-interactive-login-spec.md, anchor: issuer-group-roles}
+    acceptance:
+      behavior: {id: AUTH-042-B, description: "The only administrator signs in with groups that would demote and then remove them and stays an active administrator with a working session; once another person's groups make them an administrator, the first person's next sign-in applies their groups."}
+      failure: {id: AUTH-042-F, description: "A directory pass that names no eligible administrator retains the last active administrator and reports it as retained, lets them leave only after the directory names another administrator, and never deactivates the local-owner administrator of a local-owner installation."}
+    deployments: [single_server, kubernetes]
+    status: implementing
+    proof_gap: Node conformance tests prove both paths on compact storage through the same guarded repository operations AUTH-032 proves on Postgres; no Postgres-backed group-mapping race test and no deployment evidence run is recorded yet.
+    depends_on: [AUTH-032, AUTH-040]
+    evidence: []
+
+  - id: AUTH-043
+    kind: behavior
+    behavior: While issuer group roles are configured, the identity provider's groups are the only source of admission, role, and reactivation; the members API reports membershipSource issuer-groups, Settings says so and hides admission, role, and reactivation controls, and renaming and deactivation stay available.
+    owner: authorization
+    source: {file: oidc-interactive-login-spec.md, anchor: issuer-group-roles}
+    acceptance:
+      behavior: {id: AUTH-043-B, description: "The members API reports issuer-groups; an administrator renames a member and deactivates them, which ends their session at once, and the member's next group-admitted sign-in restores the same member."}
+      failure: {id: AUTH-043-F, description: "Manual admission, a role change, and reactivation each answer 409 IDENTITY_CONFLICT naming the identity provider's groups, and no member record changes; configuration combining group roles with automatic admission or an email domain list is refused at startup."}
+    deployments: [single_server, kubernetes]
+    status: implementing
+    proof_gap: A Node conformance test proves the API contract and a Playwright test proves the Settings presentation on compact storage. No deployment evidence run is recorded yet.
+    depends_on: [AUTH-031, AUTH-032, AUTH-037, AUTH-040]
+    evidence: []
+
+  - id: AUTH-044
+    kind: security
+    behavior: The Keycloak directory sync reads every configured group completely with a least-privilege client-credentials service account before writing, then admits, restores, re-roles, and deactivates members to match under the AUTH-042 rules; a missing or empty group, a failed, timed-out, or redirected request, repeating pages, or no eligible user changes nothing.
+    owner: authorization
+    source: {file: oidc-interactive-login-spec.md, anchor: directory-sync}
+    acceptance:
+      behavior: {id: AUTH-044-B, description: "Against a stub Keycloak over real HTTP, more members than one admin page are admitted with administrators winning, the read continues until an empty page, a second pass is unchanged, and the outcome is one summary report."}
+      failure: {id: AUTH-044-F, description: "A missing group, a token failure, a failed page, an empty configured group, no eligible user, a wrong secret, and repeating pages each change nothing; a server that caps pages below the requested size is read to the end; a redirected token request fails without the secret reaching the redirect target."}
+    deployments: [single_server, kubernetes]
+    status: implementing
+    proof_gap: Node conformance tests prove the sync against a stub Keycloak on compact storage; the external-storage integration test drives the compiled CLI against Postgres, and the full-gate Keycloak run syncs a real realm with a service account holding only view-users and query-groups. The Helm CronJob is proved only by static rendering, and no deployment evidence run is recorded yet.
+    depends_on: [AUTH-040, AUTH-042]
+    evidence: []
+
+  - id: VIS-001
+    kind: behavior
+    behavior: Every artifact records its owner, the principal that committed its first version; artifacts that existed before the owner was recorded take the publisher of their version 1.
+    owner: authorization
+    source: {file: decisions/0035-artifact-owner-and-restricted-access.md, anchor: decision}
+    acceptance:
+      behavior: {id: VIS-001-B, description: "Publish through a member-bound API key and a service key and observe each creator recorded as owner; upgrade a database without the owner column and observe every artifact backfilled from its version 1 publisher."}
+      failure: {id: VIS-001-F, description: "Republishing, restoring, and changing tags or access through another member never change the recorded owner, and running the owner migration again never overwrites an owner that is already recorded."}
     deployments: *all
     status: implementing
-    proof_gap: AUTH-041-B and AUTH-041-F run against the local SQLite server through a stub OIDC provider; the rule lives in the backend-independent application layer. MCP labels carry no email by construction and are not separately tested. No deployment-specific evidence is recorded.
-    depends_on: [AUTH-030, AUTH-034]
+    proof_gap: VIS-001-B and VIS-001-F run against the local SQLite server. The D1 runtime test proves the upgrade backfill from the previous revision, and the Postgres runtime test proves recorded owners in CI; neither is recorded as deployment evidence. Publishing through a browser session or MCP OAuth is covered only through the shared application service.
+    depends_on: [AUTH-001, AUTH-008]
+    evidence: []
+
+  - id: VIS-002
+    kind: security
+    behavior: An opt-in restricted access setting limits one artifact to its owner, the members it is shared with (AUTH-133), and installation administrators. Every artifact read passes one application-layer gate, so on every read path any other caller, including service principals with artifact:read or artifact:manage:any, gets exactly the answer an unknown artifact gets; restricted and public_link are exclusive, and sharing a restricted artifact is an explicit switch by its owner or an administrator.
+    owner: authorization
+    source: {file: decisions/0035-artifact-owner-and-restricted-access.md, anchor: one-gate-in-the-application-layer-default-deny}
+    acceptance:
+      behavior: {id: VIS-002-B, description: "The owner and an administrator reach a restricted artifact on every HTTP read route (metadata, versions, version file, media, archive, comparison, actions, comments, content sessions, preview leases), in listings, search, and sort-by-comments, through MCP, and through dispatch; switching it to account_required shows it to members and to public_link serves the public link; an administrator can restrict anyone's artifact."}
+      failure: {id: VIS-002-F, description: "Another member and a service key with every capability never see the restricted artifact in listings, search, tag filters, or sort-by-comments; every HTTP read route, every mutation including the owner handover, and every MCP read tool answers byte for byte as for an unknown artifact; an idempotent replay and a dispatch of its thread answer like unknown ones; an anonymous request answers like an account_required artifact; only the owner or an administrator can restrict; a service key cannot publish one restricted."}
+    deployments: *all
+    status: implementing
+    proof_gap: VIS-002-B and VIS-002-F run against the local SQLite server. The D1 runtime test proves a restricted artifact answers not found to a member and is listed for its owner, and the Postgres runtime test proves the listing filter in CI; neither is recorded as deployment evidence. The Review share dialog is proved by VIS-006.
+    depends_on: [AUTH-002, VIS-001, AUTH-008, SCP-008]
+    evidence: []
+
+  - id: VIS-003
+    kind: security
+    behavior: A content session, Review preview lease, or live session that serves a restricted artifact is re-checked against its holder on every read, so it serves only the owner and the members it is shared with (AUTH-133) while they are active members, and active administrators; another artifact that embeds a restricted artifact's content URL and every linked-source operation reach it only through the same rule.
+    owner: content-delivery
+    source: {file: decisions/0035-artifact-owner-and-restricted-access.md, anchor: issued-sessions-are-re-checked-on-every-read}
+    acceptance:
+      behavior: {id: VIS-003-B, description: "The owner and an administrator open a restricted artifact through a content session, a Review preview lease, and a linked-source live session, and each keeps serving the bytes."}
+      failure: {id: VIS-003-F, description: "Another member's content session, preview lease, and live session issued while the artifact was shared stop serving once it is restricted, even when their rows are put back after the switch; live-session, capture, and relink requests answer like an unknown artifact; a shared page that embeds the restricted page's content URL gives the member no session that loads it."}
+    deployments: *all
+    status: implementing
+    proof_gap: VIS-003-B, VIS-003-F, and a further test of shared members run against the local SQLite server. Postgres and D1 use the same application gate but have no dedicated session re-check test, and no deployment evidence is recorded.
+    depends_on: [VIS-002, AUTH-014, AUTH-015]
+    evidence: []
+
+  - id: VIS-004
+    kind: security
+    behavior: The Git history mirror never receives a restricted artifact. It is not mirrored, backfilled, or counted in the estimate; restricting a mirrored artifact deletes its provider repository; and a repository deleted this way is not recreated if the artifact is shared again.
+    owner: git-history
+    source: {file: decisions/0035-artifact-owner-and-restricted-access.md, anchor: the-git-history-mirror-never-receives-a-restricted-artifact}
+    acceptance:
+      behavior: {id: VIS-004-B, description: "With history enabled, a shared artifact is mirrored and issues clone credentials, while a restricted artifact and its later version are never pushed, are left out of the estimate, and get no clone credentials even for the owner."}
+      failure: {id: VIS-004-F, description: "Restricting a mirrored artifact deletes its provider repository; a later version is not pushed, sharing it again recreates nothing, and while it is restricted a member's clone request answers exactly like an unknown artifact."}
+    deployments: *all
+    status: implementing
+    proof_gap: VIS-004-B and VIS-004-F run against the local SQLite server with a recording provider. The Postgres runtime test proves the estimate and the claim-step sweep in CI. The D1 restriction path runs its withdrawal statements in the runtime test, but no D1 test drives the mirror worker, and no real provider run or deployment evidence is recorded. Clones made before the switch cannot be recalled.
+    depends_on: [VIS-002, GIT-001]
+    evidence: []
+
+  - id: VIS-005
+    kind: security
+    behavior: Deactivating an owner exposes nothing, since the artifact stays restricted, administrators still see it, and the deactivated owner's sessions stop serving; only an administrator hands an artifact to another active member, the members it is shared with keep their access, and the handover is recorded as a change_access action.
+    owner: authorization
+    source: {file: decisions/0035-artifact-owner-and-restricted-access.md, anchor: owners-who-leave}
+    acceptance:
+      behavior: {id: VIS-005-B, description: "After the owner is deactivated an administrator still lists and reads the restricted artifact, hands it to another member, who then sees and manages it, and the action history records the handover."}
+      failure: {id: VIS-005-F, description: "The owner and other members cannot hand an artifact over; an administrator cannot hand it to a service principal, an inactive member, or an unknown id; after deactivation members still cannot see it and the owner's content session stops serving; a former owner reactivated after the handover sees nothing."}
+    deployments: *all
+    status: implementing
+    proof_gap: VIS-005-B and VIS-005-F run against the local SQLite server. The D1 runtime test proves the handover and its refusals on D1, and the Postgres runtime test proves the repository handover in CI; neither is recorded as deployment evidence. The Review handover control is proved by VIS-006.
+    depends_on: [VIS-002, AUTH-028, AUTH-030]
+    evidence: []
+
+  - id: VIS-006
+    kind: behavior
+    behavior: Review offers the restricted setting only to the principals the server lets restrict an artifact, its owner and administrators acting directly, and shows every viewer the artifact's owner; administrators hand an artifact to another active member from its Details panel and see the server's answer, including a refusal, in plain words.
+    owner: authorization
+    source: {file: decisions/0035-artifact-owner-and-restricted-access.md, anchor: owners-who-leave}
+    acceptance:
+      behavior: {id: VIS-006-B, description: "The owner sees Only me in Share and their own ownership in Details; an administrator sees the restricted option for another member's artifact, restricts it, and hands it to another active member from Details, after which Details shows the new owner the server returned and the new owner reaches the artifact."}
+      failure: {id: VIS-006-F, description: "A member who does not own an artifact is offered no restricted option, with no gap where it would be, and no handover control; when the chosen member is deactivated or the artifact moves to another version before the administrator confirms, the dialog states the refusal plainly, nothing changes, and a retry after the reload succeeds."}
+    deployments: *all
+    status: implementing
+    proof_gap: VIS-006-B and VIS-006-F run in Chromium against the local SQLite server. Review is the same bundle on every deployment, but no deployment evidence is recorded.
+    depends_on: [VIS-002, VIS-005, CMT-015]
     evidence: []
 
   - id: SEC-001
@@ -2208,7 +2495,7 @@ requirements:
 
   - id: MCP-013
     kind: behavior
-    behavior: Local mode connects through artifactserver connect and a stdio bridge without browser OAuth or a human-visible secret; self-hosted mode uses browser OAuth when compatible authorization is configured and otherwise uses administration-issued scoped API keys. A generic OIDC issuer is compatible authorization when it signs verifiable access-token JWTs, binds the exact <origin>/mcp audience, and offers a client registration path its clients can use; the installation registers that client and never runs an authorization server of its own.
+    behavior: Local mode connects through artifactserver connect and a stdio bridge without browser OAuth or a human-visible secret; self-hosted mode uses browser OAuth when compatible authorization is configured and otherwise uses administration-issued scoped API keys. A generic OIDC issuer is compatible authorization when it signs verifiable access-token JWTs, binds the exact <origin>/mcp audience or the one audience the installation configures, and offers a client registration path its clients can use; the installation registers that client and never runs an authorization server of its own.
     owner: mcp
     source: {file: artifact-server-product-spec.html, anchor: mcp}
     acceptance:
@@ -2323,18 +2610,18 @@ requirements:
         run: project/evidence/local-foundation.json
         recorded_at: "2026-08-25T18:29:58.000Z"
 
-  - id: MCP-022
+  - id: MCP-122
     kind: behavior
     behavior: Where the operator lets members issue personal API keys, Settings → MCP and the Share dialog's review prompt and agent setup notes lead with issuing a personal API key in Settings → Personal API keys and offer browser sign-in only as the alternative; otherwise they keep browser sign-in and administrator-issued scoped keys.
     owner: mcp
     source: {file: artifact-server-product-spec.html, anchor: mcp}
     acceptance:
-      behavior: {id: MCP-022-B, description: "With personal keys enabled, Settings → MCP leads the remote connection with a personal API key and links to Personal API keys, the copied review prompt tells the agent to have the person issue a personal key at the installation's Personal API keys address before mentioning browser sign-in and names a personal key for the HTTP fallback, and the Connect MCP notes name a personal key."}
-      failure: {id: MCP-022-F, description: "With personal keys off, no text offers a personal API key or links to Personal API keys; Settings → MCP keeps browser sign-in and asks an administrator for a scoped key, and the review prompt and Connect MCP notes keep browser sign-in and administrator-issued scoped keys."}
+      behavior: {id: MCP-122-B, description: "With personal keys enabled, Settings → MCP leads the remote connection with a personal API key and links to Personal API keys, the copied review prompt tells the agent to have the person issue a personal key at the installation's Personal API keys address before mentioning browser sign-in and names a personal key for the HTTP fallback, and the Connect MCP notes name a personal key."}
+      failure: {id: MCP-122-F, description: "With personal keys off, no text offers a personal API key or links to Personal API keys; Settings → MCP keeps browser sign-in and asks an administrator for a scoped key, and the review prompt and Connect MCP notes keep browser sign-in and administrator-issued scoped keys."}
     deployments: *all
     status: implementing
-    proof_gap: MCP-022-B and MCP-022-F run as browser tests against the local SQLite server in Chromium, where the copied prompt is read from the clipboard. The texts come from the session discovery that the Postgres and Worker runtimes already advertise for AUTH-034, but no browser test drives Review on those runtimes, and no deployment-specific evidence is recorded.
-    depends_on: [AUTH-034, MCP-017]
+    proof_gap: MCP-122-B and MCP-122-F run as browser tests against the local SQLite server in Chromium, where the copied prompt is read from the clipboard. The texts come from the session discovery that the Postgres and Worker runtimes already advertise for AUTH-134, but no browser test drives Review on those runtimes, and no deployment-specific evidence is recorded.
+    depends_on: [AUTH-134, MCP-017]
     evidence: []
 
   - id: SKL-001
@@ -2420,17 +2707,17 @@ requirements:
     depends_on: [SKL-001, MCP-003]
     evidence: []
 
-  - id: SKL-007
+  - id: SKL-107
     kind: deployment
     behavior: An installation may name its own agent skill source through ARTIFACT_SERVER_AGENT_SKILL; session discovery advertises it, Settings → MCP offers its installation command, and an unset value offers the upstream plannotator/artifact-server skill. The server only displays the source and never fetches or installs it.
     owner: agent-skills
     source: {file: artifact-server-product-spec.html, anchor: mcp}
     acceptance:
-      behavior: {id: SKL-007-B, description: "A named owner/repository or https:// source is kept exactly, compact serving and the Worker advertise it in session discovery, and Settings → MCP shows and copies npx skills add with that source; without the setting it shows the upstream skill."}
-      failure: {id: SKL-007-F, description: "A source with spaces, shell syntax, a leading dash, a single segment, a non-https scheme, a bare host, or more than 200 characters fails startup in the parser, compact serving, and the Worker, so Review never prints it inside a shell command."}
+      behavior: {id: SKL-107-B, description: "A named owner/repository or https:// source is kept exactly, compact serving and the Worker advertise it in session discovery, and Settings → MCP shows and copies npx skills add with that source; without the setting it shows the upstream skill."}
+      failure: {id: SKL-107-F, description: "A source with spaces, shell syntax, a leading dash, a single segment, a non-https scheme, a bare host, or more than 200 characters fails startup in the parser, compact serving, and the Worker, so Review never prints it inside a shell command."}
     deployments: *all
     status: implementing
-    proof_gap: SKL-007-B and SKL-007-F run against the parser, the compact CLI start, the local Worker harness, and a Chromium browser test of Settings → MCP on the local SQLite server. External-storage serving reads the same setting through the same parser but has no dedicated test, the Helm chart does not render it, and no deployment-specific evidence is recorded.
+    proof_gap: SKL-107-B and SKL-107-F run against the parser, the compact CLI start, the local Worker harness, and a Chromium browser test of Settings → MCP on the local SQLite server. External-storage serving reads the same setting through the same parser but has no dedicated test, the Helm chart does not render it, and no deployment-specific evidence is recorded.
     depends_on: [SKL-006]
     evidence: []
 
@@ -2830,15 +3117,15 @@ requirements:
 
   - id: CMT-022
     kind: behavior
-    behavior: Ordinary same-frame fragment-only links in HTML Review previews, including `#top`, scroll within the rendered document without navigating to the injected resource base or weakening sandbox isolation; in Annotate mode a plain click follows the link and a Ctrl- or Cmd-click pins it for a comment.
+    behavior: Ordinary same-frame fragment-only links in HTML Review previews, including `#top`, perform a real same-document fragment navigation of the rendered document, with native scrolling, `:target`, and `hashchange`, without navigating to the injected resource base or weakening sandbox isolation; in Annotate mode a plain click follows the link and a Ctrl- or Cmd-click pins it for a comment.
     owner: artifact-comments
     source: {file: artifact-comments-spec.md, anchor: html-fragment-navigation}
     acceptance:
-      behavior: {id: CMT-022-B, description: "In Interact mode, activate nested, encoded, legacy named, and keyboard fragment links and observe the target within the same sandboxed document; empty and top fragments return to the document start with no navigation request; in Annotate mode a plain click on a fragment link and on #top scrolls the same way and opens no composer."}
-      failure: {id: CMT-022-F, description: "Missing and malformed fragment targets cause no navigation or script error, an authored document handler still runs on a fragment link it cancels (the viewer still scrolls, ADR 0046), and in Annotate mode a Ctrl- or Cmd-click saves a comment on a link without scrolling or weakening the opaque-origin sandbox."}
+      behavior: {id: CMT-022-B, description: "In Interact mode, activate nested, encoded, legacy named, keyboard, and hash-route fragment links and observe the target scrolled into view with `:target` applied, a `hashchange` event per changed fragment, and the document URL kept at about:srcdoc; repeating the current fragment scrolls again without a hashchange, and empty and top fragments return to the document start with no navigation request; in Annotate mode a plain click on a fragment link and on #top scrolls the same way and opens no composer."}
+      failure: {id: CMT-022-F, description: "Missing and malformed fragment targets change only the fragment, with no scroll, document navigation, or script error; an authored handler that cancels the click keeps it, without a scroll or a hashchange; and in Annotate mode a Ctrl- or Cmd-click saves a comment on a link without scrolling or weakening the opaque-origin sandbox."}
     deployments: *all
     status: behavior_verified
-    proof_gap: Local Chromium production-build evidence on @plannotator/ui 0.67 proves fragment scrolling including `#top`, link following and Ctrl/Cmd-click pinning in Annotate mode, authored handlers still running, and retained sandbox isolation (ADR 0046). Equivalent Firefox, WebKit, and team-deployment evidence remains unrecorded; URL hash and history emulation are outside this contract.
+    proof_gap: Local Chromium production-build evidence on @plannotator/ui 0.67 proves native fragment navigation including `#top`, `:target`, `hashchange`, authored cancellation, link following and Ctrl/Cmd-click pinning in Annotate mode, and retained sandbox isolation (ADR 0146). Equivalent Firefox, WebKit, and team-deployment evidence remains unrecorded.
     depends_on: [CMT-014, CMT-018]
     evidence:
       - deployment: local
@@ -2847,88 +3134,102 @@ requirements:
         run: project/evidence/browser.json
         recorded_at: "2026-11-28T14:59:52.334Z"
 
-  - id: CMT-023
+  - id: CMT-123
     kind: behavior
     behavior: HTML Review previews paint an artifact on the canvas a plain browser tab would give it, whatever the Review theme; an artifact with no color scheme gets a light canvas, an artifact that declares both schemes follows the reader's system, and only an artifact that opts into the host theme follows the Review theme.
     owner: artifact-comments
     source: {file: artifact-comments-spec.md, anchor: html-preview-canvas}
     acceptance:
-      behavior: {id: CMT-023-B, description: "On a light and on a dark system, open Review in the dark theme and switch to light and back: an artifact with no color scheme stays on a light canvas, an artifact that declares light and dark stays on the system's canvas, and an artifact that opts into the host theme turns dark, light, and dark with Review."}
-      failure: {id: CMT-023-F, description: "Switching the Review theme away and back cannot leave the Review background showing through an artifact canvas, so text an artifact colored for a light page never lands on the dark theme's background and a dark artifact canvas never turns light."}
+      behavior: {id: CMT-123-B, description: "On a light and on a dark system, open Review in the dark theme and switch to light and back: an artifact with no color scheme stays on a light canvas, an artifact that declares light and dark stays on the system's canvas, and an artifact that opts into the host theme turns dark, light, and dark with Review."}
+      failure: {id: CMT-123-F, description: "Switching the Review theme away and back cannot leave the Review background showing through an artifact canvas, so text an artifact colored for a light page never lands on the dark theme's background and a dark artifact canvas never turns light."}
     deployments: *all
     status: implementing
-    proof_gap: CMT-023-B and CMT-023-F read painted pixels of the production Review build in local headless Chromium, with the system scheme emulated. The Chromium rule they guard, that a canvas turns transparent when the iframe's scheme changes to match the document's but not opaque again when it changes away, is not recorded for Firefox or WebKit. No deployment-specific evidence is recorded.
+    proof_gap: CMT-123-B and CMT-123-F read painted pixels of the production Review build in local headless Chromium, with the system scheme emulated. The Chromium rule they guard, that a canvas turns transparent when the iframe's scheme changes to match the document's but not opaque again when it changes away, is not recorded for Firefox or WebKit. No deployment-specific evidence is recorded.
     depends_on: [CMT-014, CMT-015]
     evidence: []
 
-  - id: CMT-024
+  - id: CMT-124
     kind: behavior
     behavior: Selecting text in an HTML Review preview keeps the selection and focus on the artifact and offers Copy, Comment, and a one-click Looks good comment, legible in both Review themes, in Annotate and Interact mode; the copy shortcut and the Copy control copy exactly the selection, and a comment starts only from the Comment control, a typed character, or Looks good.
     owner: artifact-comments
     source: {file: artifact-comments-spec.md, anchor: html-preview-text-selection}
     acceptance:
-      behavior: {id: CMT-024-B, description: "In Annotate and in Interact mode, drag across artifact text: Copy and Comment appear, the copy shortcut and the Copy control each put the selected text on the clipboard, Comment opens the composer quoting the selection, typing a character opens it with that character so the saved thread carries the typed body and the selected text, and Looks good saves a thread on the selection without opening the composer. In the dark and the light Review theme, every control on the offer reaches a contrast of at least 3:1 against it."}
-      failure: {id: CMT-024-F, description: "A selection never opens the composer or moves focus out of the artifact by itself, copying and Escape create no comment, a second selection after a copy is offered again, and a plain click on an element that is not a link in Annotate mode still opens the composer directly."}
+      behavior: {id: CMT-124-B, description: "In Annotate and in Interact mode, drag across artifact text: Copy and Comment appear, the copy shortcut and the Copy control each put the selected text on the clipboard, Comment opens the composer quoting the selection, typing a character opens it with that character so the saved thread carries the typed body and the selected text, and Looks good saves a thread on the selection without opening the composer. In the dark and the light Review theme, every control on the offer reaches a contrast of at least 3:1 against it."}
+      failure: {id: CMT-124-F, description: "A selection never opens the composer or moves focus out of the artifact by itself, copying and Escape create no comment, a second selection after a copy is offered again, and a plain click on an element that is not a link in Annotate mode still opens the composer directly."}
     deployments: *all
     status: implementing
-    proof_gap: CMT-024-B and CMT-024-F drive the production Review build in local headless Chromium with clipboard permission granted, so the native copy shortcut is proved there only. Copy through the browser context menu, and Firefox and WebKit, are not recorded. No deployment-specific evidence is recorded.
+    proof_gap: CMT-124-B and CMT-124-F drive the production Review build in local headless Chromium with clipboard permission granted, so the native copy shortcut is proved there only. Copy through the browser context menu, and Firefox and WebKit, are not recorded. No deployment-specific evidence is recorded.
     depends_on: [CMT-014, CMT-015]
     evidence: []
 
-  - id: CMT-025
+  - id: CMT-125
     kind: behavior
     behavior: Review's Resolved and All views are explicit filters that list threads an agent addressed with their replies, and Review's comment count for the artifact equals All, while the comment listing's default keeps excluding dispatched threads.
     owner: artifact-comments
     source: {file: artifact-comments-spec.md, anchor: review-thread-views}
     acceptance:
-      behavior: {id: CMT-025-B, description: "A mailbox agent claims, delivers, replies to, and resolves three of a version's four threads; Review lists the unsent thread under Open, the three under Resolved with the agent's replies, all four under All and in the artifact list's count, and the three under Sent as Addressed."}
-      failure: {id: CMT-025-F, description: "The API's default listing still returns only the unsent thread; reopening an addressed thread puts it back in Open and in Send all open exactly once, and All and the count stay at four."}
+      behavior: {id: CMT-125-B, description: "A mailbox agent claims, delivers, replies to, and resolves three of a version's four threads; Review lists the unsent thread under Open, the three under Resolved with the agent's replies, all four under All and in the artifact list's count, and the three under Sent as Addressed."}
+      failure: {id: CMT-125-F, description: "The API's default listing still returns only the unsent thread; reopening an addressed thread puts it back in Open and in Send all open exactly once, and All and the count stay at four."}
     deployments: *all
     status: implementing
-    proof_gap: CMT-025-B and CMT-025-F drive the production Review build over a real local server and SQLite in headless Chromium. Firefox, WebKit, and deployment-specific evidence are not recorded. A dispatch released by cancel or failure without a thread change shows in Review on its next load or on the next poll that finds a changed thread.
+    proof_gap: CMT-125-B and CMT-125-F drive the production Review build over a real local server and SQLite in headless Chromium. Firefox, WebKit, and deployment-specific evidence are not recorded. A dispatch released by cancel or failure without a thread change shows in Review on its next load or on the next poll that finds a changed thread.
     depends_on: [DSP-008, DSP-009, CMT-019]
     evidence: []
 
-  - id: CMT-026
+  - id: CMT-126
     kind: behavior
     behavior: When Review's Open view is empty because its open threads went to agents, it says how many were sent and links to Sent instead of calling the version resolved; the sent threads stay off the page and out of the next send.
     owner: artifact-comments
     source: {file: artifact-comments-spec.md, anchor: review-thread-views}
     acceptance:
-      behavior: {id: CMT-026-B, description: "With one thread resolved, Send all open (3) to a mailbox agent; the empty Open view reads 'Nothing open. 3 sent to agents — see Sent.', and its link opens Sent with the three threads."}
-      failure: {id: CMT-026-F, description: "The sent threads draw no marker on the page, Send all open counts zero and is disabled, All lists them without a Send control, and once every thread is resolved and none is held the Open view says all comments are resolved."}
+      behavior: {id: CMT-126-B, description: "With one thread resolved, Send all open (3) to a mailbox agent; the empty Open view reads 'Nothing open. 3 sent to agents — see Sent.', and its link opens Sent with the three threads."}
+      failure: {id: CMT-126-F, description: "The sent threads draw no marker on the page, Send all open counts zero and is disabled, All lists them without a Send control, and once every thread is resolved and none is held the Open view says all comments are resolved."}
     deployments: *all
     status: implementing
-    proof_gap: CMT-026-B and CMT-026-F drive the production Review build over a real local server and SQLite in headless Chromium. Firefox, WebKit, and deployment-specific evidence are not recorded.
-    depends_on: [CMT-025, DSP-009]
+    proof_gap: CMT-126-B and CMT-126-F drive the production Review build over a real local server and SQLite in headless Chromium. Firefox, WebKit, and deployment-specific evidence are not recorded.
+    depends_on: [CMT-125, DSP-009]
     evidence: []
 
-  - id: CMT-027
+  - id: CMT-127
     kind: behavior
     behavior: Review warns that a thread's location is unavailable only when the thread carries a Review anchor that cannot be placed in the version; whole-version threads and threads anchored in another client's format show no warning.
     owner: artifact-comments
     source: {file: artifact-comments-spec.md, anchor: review-thread-views}
     acceptance:
-      behavior: {id: CMT-027-B, description: "A Review anchor whose element and text are missing from the HTML version shows 'Location unavailable in this version' on its card, and a placeable Review anchor draws its marker without the warning."}
-      failure: {id: CMT-027-F, description: "A whole-version thread with a null anchor, a page thread with a null anchor, and a page thread with an opaque API anchor show no warning, and the whole-version thread still reads 'Whole version'."}
+      behavior: {id: CMT-127-B, description: "A Review anchor whose element and text are missing from the HTML version shows 'Location unavailable in this version' on its card, and a placeable Review anchor draws its marker without the warning."}
+      failure: {id: CMT-127-F, description: "A whole-version thread with a null anchor, a page thread with a null anchor, and a page thread with an opaque API anchor show no warning, and the whole-version thread still reads 'Whole version'."}
     deployments: *all
     status: implementing
-    proof_gap: CMT-027-B and CMT-027-F drive the production Review build in headless Chromium against HTML versions, where the review frame reports placement. Firefox, WebKit, and deployment-specific evidence are not recorded.
+    proof_gap: CMT-127-B and CMT-127-F drive the production Review build in headless Chromium against HTML versions, where the review frame reports placement. Firefox, WebKit, and deployment-specific evidence are not recorded.
     depends_on: [CMT-014, CMT-015]
     evidence: []
 
-  - id: CMT-028
+  - id: CMT-128
     kind: behavior
     behavior: Threads, replies, resolutions, and sends written through a member-bound API key show the member with the key as a qualifier; a service key keeps its own kind whatever it is called; records written before keep the name captured then.
     owner: artifact-comments
-    source: {file: decisions/0040-principal-attribution.md, anchor: decision}
+    source: {file: decisions/0140-principal-attribution.md, anchor: decision}
     acceptance:
-      behavior: {id: CMT-028-B, description: "Through a member's personal key named laptop, a thread, a reply, a resolution, and a dispatch are signed Member Name · laptop with the member's principal id, while the same member writing from Review is signed with their name alone."}
-      failure: {id: CMT-028-F, description: "A service key named after a member keeps principalKind service and a service: principal id; after the member is deactivated, their key cannot write a comment."}
+      behavior: {id: CMT-128-B, description: "Through a member's personal key named laptop, a thread, a reply, a resolution, and a dispatch are signed Member Name · laptop with the member's principal id, while the same member writing from Review is signed with their name alone."}
+      failure: {id: CMT-128-F, description: "A service key named after a member keeps principalKind service and a service: principal id; after the member is deactivated, their key cannot write a comment."}
     deployments: *all
     status: implementing
-    proof_gap: CMT-028-B and CMT-028-F run against the local SQLite server through a stub OIDC provider, and ART-012-B shows a key's comment in Review in local headless Chromium. Threads, replies, resolutions, and sends written through a key before this change keep the key's name; they are deliberately not rewritten (ADR 0040), so no test proves their display changed. The rendered bundle message reads the captured sender name through an unchanged template and is not driven through an agent claim here. No deployment-specific evidence is recorded.
-    depends_on: [CMT-001, AUTH-034, AUTH-039]
+    proof_gap: CMT-128-B and CMT-128-F run against the local SQLite server through a stub OIDC provider, and ART-112-B shows a key's comment in Review in local headless Chromium. Threads, replies, resolutions, and sends written through a key before this change keep the key's name; they are deliberately not rewritten (ADR 0140), so no test proves their display changed. The rendered bundle message reads the captured sender name through an unchanged template and is not driven through an agent claim here. No deployment-specific evidence is recorded.
+    depends_on: [CMT-001, AUTH-134, AUTH-139]
+    evidence: []
+
+  - id: CMT-023
+    kind: behavior
+    behavior: HTML Review previews render the pages an artifact embeds from its own version, while every embedded page stays inside the opaque-origin sandbox and other origins stay blocked.
+    owner: artifact-comments
+    source: {file: artifact-comments-spec.md, anchor: html-embedded-pages}
+    acceptance:
+      behavior: {id: CMT-023-B, description: "Open a multi-file artifact whose entry page embeds its own pages with eager, lazy, and script-created iframes, and observe each page, its relative image, and its own nested page render without a Content Security Policy refusal."}
+      failure: {id: CMT-023-F, description: "An embedded page keeps an opaque origin with no cookie, storage, parent, top-navigation, or application API access, and frames that name the application origin or another origin are refused."}
+    deployments: *all
+    status: implementing
+    proof_gap: Local Chromium browser tests prove rendering and isolation. Durable evidence, Firefox, WebKit, and team-deployment runs remain unrecorded.
+    depends_on: [CMT-014]
     evidence: []
 
   - id: ADM-001
@@ -3084,7 +3385,7 @@ requirements:
 
   - id: DSP-002
     kind: security
-    behavior: Registering, claiming, and reporting on a dispatch require an API key holding the agent-connect capability, a service key or a key bound to a member (AUTH-036), and only the principal holding the claim may report on it.
+    behavior: Registering, claiming, and reporting on a dispatch require an API key holding the agent-connect capability, a service key or a key bound to a member (AUTH-136), and only the principal holding the claim may report on it.
     owner: agent-dispatch
     source: {file: agent-dispatch-spec.md, anchor: conformance-and-testing}
     acceptance:
@@ -3228,7 +3529,7 @@ requirements:
 
   - id: DSP-010
     kind: security
-    behavior: Sending and canceling a dispatch require a direct human member, a principal that can manage any artifact, or a key holding agent:dispatch (AUTH-039), and every dispatch operation is project-scoped.
+    behavior: Sending and canceling a dispatch require a direct human member, a principal that can manage any artifact, or a key holding agent:dispatch (AUTH-139), and every dispatch operation is project-scoped.
     owner: agent-dispatch
     source: {file: agent-dispatch-spec.md, anchor: conformance-and-testing}
     acceptance:
@@ -3299,60 +3600,60 @@ requirements:
         run: project/evidence/local-foundation.json
         recorded_at: "2026-08-27T01:14:27.292Z"
 
-  - id: DSP-014
+  - id: DSP-114
     kind: behavior
     behavior: A mailbox-tier agent is a queue. A send to it is accepted and stays queued however long ago it last checked in, until its next check claims it or its registration is reaped; live agents keep the 15-minute agent_unavailable failure, and Review keeps a waiting mailbox selectable and says the send is delivered on its next check.
     owner: agent-dispatch
-    source: {file: decisions/0036-mailbox-queue-and-agent-reach.md, anchor: decision}
+    source: {file: decisions/0136-mailbox-queue-and-agent-reach.md, anchor: decision}
     acceptance:
-      behavior: {id: DSP-014-B, description: "Send to a mailbox agent whose last check is past both the connected window and the 15-minute backstop, observe the dispatch still queued and its thread still away hours later, then claim and deliver it on the agent's next check, which reconnects the agent; in Review the remembered mailbox stays the enabled destination after its heartbeat lapses and the panel counts it as a mailbox, not offline."}
-      failure: {id: DSP-014-F, description: "A live agent's queued dispatch still fails agent_unavailable after 15 minutes and returns its thread, while the mailbox's waits; once the retention reaper removes the mailbox registration, its queued dispatch fails agent_unavailable and its thread returns to the default listing."}
+      behavior: {id: DSP-114-B, description: "Send to a mailbox agent whose last check is past both the connected window and the 15-minute backstop, observe the dispatch still queued and its thread still away hours later, then claim and deliver it on the agent's next check, which reconnects the agent; in Review the remembered mailbox stays the enabled destination after its heartbeat lapses and the panel counts it as a mailbox, not offline."}
+      failure: {id: DSP-114-F, description: "A live agent's queued dispatch still fails agent_unavailable after 15 minutes and returns its thread, while the mailbox's waits; once the retention reaper removes the mailbox registration, its queued dispatch fails agent_unavailable and its thread returns to the default listing."}
     deployments: *all
     status: implementing
-    proof_gap: DSP-014-B and DSP-014-F run against the local SQLite server with a movable clock, and the Review half runs in the SND-002 Chromium test in local-owner mode. A Postgres case is in the external-storage runtime suite but has not been run on this machine (no Docker); its fork CI run is not recorded here. D1 shares the SQL and is exercised only for the listing shape, because the Worker test runs on the system clock.
+    proof_gap: DSP-114-B and DSP-114-F run against the local SQLite server with a movable clock, and the Review half runs in the SND-002 Chromium test in local-owner mode. A Postgres case is in the external-storage runtime suite but has not been run on this machine (no Docker); its fork CI run is not recorded here. D1 shares the SQL and is exercised only for the listing shape, because the Worker test runs on the system clock.
     depends_on: [DSP-001, DSP-009, BRP-002, SND-002]
     evidence: []
 
-  - id: DSP-015
+  - id: DSP-115
     kind: security
     behavior: The agent listing for an artifact holds only the agents whose owner can read it, a send is refused whole when the target agent cannot read the artifact of a thread in the bundle, a former member's agent is offered nowhere, and another member's agent keeps its working directory, connection key, and session private.
     owner: agent-dispatch
-    source: {file: decisions/0036-mailbox-queue-and-agent-reach.md, anchor: decision}
+    source: {file: decisions/0136-mailbox-queue-and-agent-reach.md, anchor: decision}
     acceptance:
-      behavior: {id: DSP-015-B, description: "For a restricted artifact shared with one member, the owner's listing holds the owner's and that member's agents, the member's agent with its location withheld and its owner named; an account-required artifact lists every member's agent and a service key's agent with its directory; the shared member's agent claims a thread sent from the restricted artifact and reads it; Review on a restricted artifact offers no agent a service key connected while the same agent is offered on an account-required one."}
-      failure: {id: DSP-015-F, description: "Sends to the agent of a member without access and to a service key's agent are refused with INVALID_DISPATCH, a bundle mixing a readable and an unreadable thread is refused whole and leaves both threads open and sendable, readers who cannot see the artifact get ARTIFACT_NOT_FOUND for its agent listing, and after deactivation a former member's agent leaves every listing and a send to it is AGENT_NOT_FOUND."}
+      behavior: {id: DSP-115-B, description: "For a restricted artifact shared with one member, the owner's listing holds the owner's and that member's agents, the member's agent with its location withheld and its owner named; an account-required artifact lists every member's agent and a service key's agent with its directory; the shared member's agent claims a thread sent from the restricted artifact and reads it; Review on a restricted artifact offers no agent a service key connected while the same agent is offered on an account-required one."}
+      failure: {id: DSP-115-F, description: "Sends to the agent of a member without access and to a service key's agent are refused with INVALID_DISPATCH, a bundle mixing a readable and an unreadable thread is refused whole and leaves both threads open and sendable, readers who cannot see the artifact get ARTIFACT_NOT_FOUND for its agent listing, and after deactivation a former member's agent leaves every listing and a send to it is AGENT_NOT_FOUND."}
     deployments: *all
     status: implementing
-    proof_gap: DSP-015-B and DSP-015-F run against the local SQLite server with administrator-issued member keys, and the Review half runs in Chromium in local-owner mode. The Postgres refusal is covered by an external-storage runtime case not run on this machine (no Docker); D1 shares the SQLite check but has no restricted-artifact dispatch test. Not checked live on devhub with a second member.
-    depends_on: [DSP-003, DSP-010, AUTH-033, AUTH-036]
+    proof_gap: DSP-115-B and DSP-115-F run against the local SQLite server with administrator-issued member keys, and the Review half runs in Chromium in local-owner mode. The Postgres refusal is covered by an external-storage runtime case not run on this machine (no Docker); D1 shares the SQLite check but has no restricted-artifact dispatch test. Not checked on a live team deployment with a second member.
+    depends_on: [DSP-003, DSP-010, AUTH-133, AUTH-136]
     evidence: []
 
-  - id: DSP-017
+  - id: DSP-117
     kind: security
     behavior: An agent's owner, from their own session or a key holding agent:connect, and an administrator forget an idle registered agent; it leaves every listing at once and the same client registering again gets a new row. Another member, that member's keys, and a missing agent all answer the same AGENT_NOT_FOUND.
     owner: agent-dispatch
-    source: {file: decisions/0042-forget-registered-agents.md, anchor: decision}
+    source: {file: decisions/0142-forget-registered-agents.md, anchor: decision}
     acceptance:
-      behavior: {id: DSP-017-B, description: "The owner removes an idle agent from their session and another with their agent:connect key, an administrator removes another member's agent, each leaves the unscoped and per-artifact listings at once, and the same connection key registers again under a new id; in Review an administrator removes an idle agent from Settings, Agents."}
-      failure: {id: DSP-017-F, description: "Another member's session and key get 404 AGENT_NOT_FOUND with the message a missing agent gets, a key without agent:connect gets 403 before any lookup, nothing is removed by a refused call, and a removed agent cannot be removed twice."}
+      behavior: {id: DSP-117-B, description: "The owner removes an idle agent from their session and another with their agent:connect key, an administrator removes another member's agent, each leaves the unscoped and per-artifact listings at once, and the same connection key registers again under a new id; in Review an administrator removes an idle agent from Settings, Agents."}
+      failure: {id: DSP-117-F, description: "Another member's session and key get 404 AGENT_NOT_FOUND with the message a missing agent gets, a key without agent:connect gets 403 before any lookup, nothing is removed by a refused call, and a removed agent cannot be removed twice."}
     deployments: *all
     status: implementing
-    proof_gap: DSP-017-B and DSP-017-F run over HTTP against the local SQLite server with OIDC-signed member sessions and personal keys, and the Review half runs in Chromium in local-owner mode as the administrator; the Remove control for a non-administrator member is not driven in a browser. The Postgres repository case is in the external-storage runtime suite but has not been run on this machine (no Docker); its fork CI run is not recorded here. D1 is covered by the Worker dispatch runtime test with one key.
-    depends_on: [DSP-010, DSP-015, AUTH-036]
+    proof_gap: DSP-117-B and DSP-117-F run over HTTP against the local SQLite server with OIDC-signed member sessions and personal keys, and the Review half runs in Chromium in local-owner mode as the administrator; the Remove control for a non-administrator member is not driven in a browser. The Postgres repository case is in the external-storage runtime suite but has not been run on this machine (no Docker); its fork CI run is not recorded here. D1 is covered by the Worker dispatch runtime test with one key.
+    depends_on: [DSP-010, DSP-115, AUTH-136]
     evidence: []
 
-  - id: DSP-018
+  - id: DSP-118
     kind: behavior
     behavior: An agent holding a queued, claimed, or delivered dispatch cannot be forgotten by its owner or an administrator until the dispatch is canceled, failed, or addressed, with the lazy transitions applied first; the dispatch record outlives the agent.
     owner: agent-dispatch
-    source: {file: decisions/0042-forget-registered-agents.md, anchor: decision}
+    source: {file: decisions/0142-forget-registered-agents.md, anchor: decision}
     acceptance:
-      behavior: {id: DSP-018-B, description: "Agents whose dispatches were canceled, reported failed, and delivered then fully resolved without an intervening read are each removed, and the three dispatches still read canceled, failed, and addressed."}
-      failure: {id: DSP-018-F, description: "While the agent's dispatch is queued, then claimed, then delivered, removal by the owner and by an administrator answers 409 DISPATCH_STATE_CONFLICT naming the way out, the dispatch keeps its state, the agent stays listed, and its thread stays away from the open list; in Review the refusal shows in the removal dialog."}
+      behavior: {id: DSP-118-B, description: "Agents whose dispatches were canceled, reported failed, and delivered then fully resolved without an intervening read are each removed, and the three dispatches still read canceled, failed, and addressed."}
+      failure: {id: DSP-118-F, description: "While the agent's dispatch is queued, then claimed, then delivered, removal by the owner and by an administrator answers 409 DISPATCH_STATE_CONFLICT naming the way out, the dispatch keeps its state, the agent stays listed, and its thread stays away from the open list; in Review the refusal shows in the removal dialog."}
     deployments: *all
     status: implementing
-    proof_gap: DSP-018-B and DSP-018-F run over HTTP against the local SQLite server; the Review refusal runs in the DSP-017-B Chromium test. Postgres claimed-refusal and terminal-removal cases are in the external-storage runtime suite, not run here (no Docker). D1 checks the delivered refusal and an idle removal in the Worker dispatch runtime test, not the canceled and failed paths.
-    depends_on: [DSP-007, DSP-008, DSP-009, DSP-017]
+    proof_gap: DSP-118-B and DSP-118-F run over HTTP against the local SQLite server; the Review refusal runs in the DSP-117-B Chromium test. Postgres claimed-refusal and terminal-removal cases are in the external-storage runtime suite, not run here (no Docker). D1 checks the delivered refusal and an idle removal in the Worker dispatch runtime test, not the canceled and failed paths.
+    depends_on: [DSP-007, DSP-008, DSP-009, DSP-117]
     evidence: []
 
   - id: BRP-001
@@ -3532,7 +3833,7 @@ requirements:
       failure: {id: SND-002-F, description: "No connected agent, no open thread, and a present-but-disconnected remembered live default disable the main action with their exact reasons; a missing remembered registration is forgotten, and a disconnected default never falls through to another connected agent."}
     deployments: [local]
     status: behavior_verified
-    proof_gap: Local browser evidence uses one principal; it proves a disconnected default by aging a still-listed registration beyond the heartbeat window and separately proves that a deleted registration is forgotten. Other principals and deployments remain unrecorded. Since ADR 0036 a remembered mailbox-tier default stays sendable after its heartbeat lapses and only a live default disables the control; the recorded evidence predates that change, and the fork's browser run that covers it is not recorded here.
+    proof_gap: Local browser evidence uses one principal; it proves a disconnected default by aging a still-listed registration beyond the heartbeat window and separately proves that a deleted registration is forgotten. Other principals and deployments remain unrecorded. Since ADR 0136 a remembered mailbox-tier default stays sendable after its heartbeat lapses and only a live default disables the control; the recorded evidence predates that change, and the fork's browser run that covers it is not recorded here.
     depends_on: [PRS-001, PRS-004, BRP-002, SND-001]
     evidence:
       - deployment: local
@@ -3598,32 +3899,32 @@ requirements:
         run: project/evidence/local-foundation.json
         recorded_at: "2026-08-26T16:23:33.278Z"
 
-  - id: NDG-003
+  - id: NDG-103
     kind: behavior
     behavior: A nudge reaches clients that show their model only structuredContent. Every nudged tool advertises an optional bounded nudge field in its output schema, a pending nudge fills it with the same block as the trailing text item, and schema-validating clients accept the result in both protocol eras.
     owner: agent-bridge
     source: {file: tool-result-nudges-spec.md, anchor: host-presentation}
     acceptance:
-      behavior: {id: NDG-003-B, description: "Every nudged tool's advertised output schema has an optional nudge string of at most 400 characters, dispatch_inbox has none, a quiet result has no nudge key, and with a bundle queued an unrelated result carries the nudge in structuredContent and as the trailing text item while official modern and legacy clients validate it."}
-      failure: {id: NDG-003-F, description: "With a bundle queued, an error result and a dispatch_inbox result carry no nudge field."}
+      behavior: {id: NDG-103-B, description: "Every nudged tool's advertised output schema has an optional nudge string of at most 400 characters, dispatch_inbox has none, a quiet result has no nudge key, and with a bundle queued an unrelated result carries the nudge in structuredContent and as the trailing text item while official modern and legacy clients validate it."}
+      failure: {id: NDG-103-F, description: "With a bundle queued, an error result and a dispatch_inbox result carry no nudge field."}
     deployments: [local]
     status: implementing
-    proof_gap: NDG-003-B and NDG-003-F pass locally against the official SDK clients; no deployment-specific evidence is recorded. A tool that declares its own nudge output field fails at registration, proven by a unit test rather than by a registered tool.
+    proof_gap: NDG-103-B and NDG-103-F pass locally against the official SDK clients; no deployment-specific evidence is recorded. A tool that declares its own nudge output field fails at registration, proven by a unit test rather than by a registered tool.
     depends_on: [NDG-002]
     evidence: []
 
-  - id: MCP-021
+  - id: MCP-121
     kind: behavior
     behavior: A live Claude Code session and a live Codex session whose API key's mailbox agent has a queued review bundle see the queued-work nudge in the tool result their model receives from an ordinary tool call.
     owner: mcp
     source: {file: tool-result-nudges-spec.md, anchor: host-presentation}
     acceptance:
-      behavior: {id: MCP-021-B, description: "Run scripts/qualify-mcp-host-nudge.ts with Claude Code and Codex signed in: each host calls artifact_version_list once over /mcp with one bundle queued, and the tool result recorded in the host's own transcript contains the nudge."}
-      failure: {id: MCP-021-F, description: "A host whose recorded tool result lacks the nudge fails the run, which records passed false and exits non-zero rather than inferring visibility from the model's answer; against the server before ADR 0041 the run fails on Claude Code and passes on Codex."}
+      behavior: {id: MCP-121-B, description: "Run scripts/qualify-mcp-host-nudge.ts with Claude Code and Codex signed in: each host calls artifact_version_list once over /mcp with one bundle queued, and the tool result recorded in the host's own transcript contains the nudge."}
+      failure: {id: MCP-121-F, description: "A host whose recorded tool result lacks the nudge fails the run, which records passed false and exits non-zero rather than inferring visibility from the model's answer; against the server before ADR 0141 the run fails on Claude Code and passes on Codex."}
     deployments: [local]
     status: implementing
-    proof_gap: "One manual run on November 25, 2026 with Claude Code 2.1.332 and Codex 0.169.0 recorded the nudge in both hosts' transcripts (project/evidence/mcp-host-nudge-live.json); the baseline run before the change recorded the Claude Code miss and is described in ADR 0041, not kept as a file. The run needs signed-in host CLIs and their model providers, so it is outside CI and pnpm verify:iteration; Cursor, VS Code, and later host versions are not checked."
-    depends_on: [NDG-003]
+    proof_gap: "One manual run on November 25, 2026 with Claude Code 2.1.332 and Codex 0.169.0 recorded the nudge in both hosts' transcripts (project/evidence/mcp-host-nudge-live.json); the baseline run before the change recorded the Claude Code miss and is described in ADR 0141, not kept as a file. The run needs signed-in host CLIs and their model providers, so it is outside CI and pnpm verify:iteration; Cursor, VS Code, and later host versions are not checked."
+    depends_on: [NDG-103]
     evidence: []
 
   - id: DRF-001
@@ -4532,6 +4833,20 @@ requirements:
     depends_on: [OPS-003, OPS-004, DEP-005, DEP-006]
     evidence: []
 
+  - id: OPS-012
+    kind: security
+    behavior: An external-storage process on Amazon RDS can authenticate to Postgres with an IAM authentication token that it signs for each new connection, so no long-lived database password exists, and it refuses any configuration that could send a token without TLS or sign it for a different host or user than it connects to.
+    owner: operations
+    source: {file: phase-6-packaging.md, anchor: aws-rds-iam-database-authentication}
+    acceptance:
+      behavior: {id: OPS-012-B, description: "Rotate the credential a Postgres role accepts while the process runs and observe that every new connection authenticates with the token source's latest value, including after the open connection is dropped."}
+      failure: {id: OPS-012-F, description: "A token that cannot be signed fails startup before any connection, a rejected token fails the first connection without echoing the token, and a URL that carries a password is refused without echoing it."}
+    deployments: [single_server, kubernetes, aws]
+    status: implementing
+    proof_gap: Configuration validation (password in URL, missing user, TLS off, host, port, user and password overrides, region), the local token signature shape, and pool behavior against a real Postgres are tested. No test connects to a real Amazon RDS instance with an IAM token, because a local Postgres cannot verify an AWS signature; that evidence needs a live AWS run. Helm chart rendering for the new values is checked by hand and is not part of the static chart gate.
+    depends_on: [OPS-003, DEP-006]
+    evidence: []
+
   - id: REL-001
     kind: release_gate
     behavior: The local-owner first-release mode includes automatic credential-free browser access, one-process offline operation, single-file and complete-site publishing, immutable versions, comparisons, restore, two read settings, HTTP, MCP, the artifact route of the Artifact Server skill, and browser isolation. Optional Git history is deferred and is not a first-release gate.
@@ -4726,7 +5041,7 @@ requirements:
     source: {file: artifact-server-product-spec.html, anchor: scope}
     acceptance:
       behavior: {id: SCP-008-B, description: "Confirm that admitted human members can read and manage artifacts in every project while service mutations require explicit capabilities."}
-      failure: {id: SCP-008-F, description: "A project or artifact cannot create an undocumented reader ACL or inherit Plannotator workspace membership; the only documented artifact reader rule is the opt-in restricted setting of AUTH-031 (owner and administrators)."}
+      failure: {id: SCP-008-F, description: "A project or artifact cannot create an undocumented reader ACL or inherit Plannotator workspace membership; the only documented artifact reader rule is the opt-in restricted setting of VIS-002 (owner and administrators)."}
     deployments: *all
     status: specified
     depends_on: [PRJ-003, AUTH-001, AUTH-006, PLN-004]
@@ -5331,6 +5646,25 @@ requirements:
         run: project/evidence/browser.json
         recorded_at: "2026-08-24T03:47:04.897Z"
 
+  - id: PRV-006
+    kind: behavior
+    behavior: HTML Review starts from a valid URL mode override or the artifact default, permits real clicks in Interact, preserves link overrides in navigation and browser history, and retains manual mode changes during data refresh and version loading.
+    owner: web-application
+    source: {file: artifact-review-mode-spec.md, anchor: conformance}
+    acceptance:
+      behavior: {id: PRV-006-B, description: "Open an HTML artifact with its stored default and both valid link overrides, interact with the actual frame, and preserve overrides through artifact, version, file, focus, and back/forward navigation."}
+      failure: {id: PRV-006-F, description: "Ignore an invalid link mode, preserve a manual toggle or Escape choice during data refresh and version loading, and keep Annotate as the legacy fallback without changing sandboxing or access."}
+    deployments: *all
+    status: behavior_verified
+    proof_gap: Local browser precedence, frame interaction, navigation, history, and manual-choice tests pass; equivalent live deployment evidence remains unrecorded.
+    depends_on: [ART-012, PRV-004, CMT-013]
+    evidence:
+      - deployment: local
+        tests: [PRV-006-B, PRV-006-F]
+        result: pass
+        run: project/evidence/artifact-review-mode-browser.json
+        recorded_at: "2026-12-14T01:00:56.319Z"
+
   - id: MDV-001
     kind: behavior
     behavior: A declared text/markdown entry opens in Review with a formatted Preview and its exact original Source, chosen by the declared media type alone, while download returns the original bytes.
@@ -5398,7 +5732,7 @@ requirements:
       failure: {id: MDV-004-F, description: "A 1 MiB document with highlighted code renders within a generous bound, its exact Source opens, and switching Preview, Source, and theme keeps the same rendered document instead of rendering it again."}
     deployments: *all
     status: behavior_verified
-    proof_gap: Local Chromium production-build evidence proves code splitting and render-once behavior; decision 0047 records the bundle and timing baseline measured upstream, not in this fork. Controlled repeated baselines and team-deployment evidence remain unrecorded.
+    proof_gap: Local Chromium production-build evidence proves code splitting and render-once behavior; decision 0147 records the bundle and timing baseline measured upstream, not in this fork. Controlled repeated baselines and team-deployment evidence remain unrecorded.
     depends_on: [MDV-001]
     evidence:
       - deployment: local

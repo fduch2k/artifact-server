@@ -313,18 +313,33 @@ browser focus and button semantics remain intact.
 
 ### HTML fragment navigation
 
-Ordinary same-frame fragment-only links in HTML previews scroll to an element
-ID or legacy named anchor within the rendered document, in Interact mode and,
-for a plain click, in Annotate mode too. Encoded fragments and keyboard
-activation work; an empty fragment and `#top` without a matching element
-return to the top. Missing or malformed targets cannot navigate to the
-injected resource base URL. The artifact's own element and document click
-handlers still run, but cancelling the click does not stop the scroll
-(ADR 0046). In Annotate mode a Ctrl- or Cmd-click on a link pins it for a
-comment instead of following it. Downloads and other browsing targets retain
-their authored behavior. This preview behavior changes scrolling and focus,
-without emulating URL hash changes or browser history. It preserves stored
-artifact bytes, relative resource resolution, and the opaque-origin sandbox.
+Ordinary same-frame fragment-only links in HTML previews perform a real
+same-document fragment navigation of the rendered document, in Interact mode
+and, for a plain click, in Annotate mode too. The document URL stays
+`about:srcdoc` with the new fragment. The browser scrolls to an element ID or
+legacy named anchor, applies `:target`, records the fragment in the frame's
+history, and fires `hashchange`, so hash routers inside an artifact work.
+Encoded fragments and keyboard activation work; an empty or `top` fragment
+returns to the top. Missing or malformed targets change only the fragment and
+cannot navigate to the injected resource base URL. The artifact's own element
+and document click handlers run first, and cancelling the click keeps it: no
+scroll and no `hashchange` (ADR 0146). In Annotate mode a Ctrl- or Cmd-click on
+a link pins it for a comment instead of following it. Downloads and other
+browsing targets retain their authored behavior. Stored artifact bytes,
+relative resource resolution, and the opaque-origin sandbox are preserved.
+
+### HTML embedded pages
+
+An HTML artifact can embed its own pages with `<iframe>`. Review loads them from
+the content host, including lazy, script-created, and deeper nested frames. The
+frame Content Security Policy permits only content hosts as frame sources, the
+same hosts it already permits for scripts, styles, and requests. Every embedded
+page inherits the opaque-origin sandbox. Pages from the application origin or
+any other origin stay blocked.
+
+The same rule lets an ordinary link open another page of the artifact inside the
+preview in Interact mode. Review still names the file it opened, and comments
+cannot be anchored to the linked page until the reader selects that file.
 
 ### HTML preview canvas
 
@@ -349,7 +364,7 @@ composer quoting the selection, and typing a character opens it with that
 character as the start of the comment. Escape dismisses the offer without a
 comment, and the next selection offers Copy and Comment again. A plain click
 on an element in Annotate mode still opens the composer on that element
-directly; on a link with a destination it follows the link (ADR 0046). Every control on that offer stands out from it in the dark and light
+directly; on a link with a destination it follows the link (ADR 0146). Every control on that offer stands out from it in the dark and light
 Review themes, at a contrast of at least 3:1.
 
 ### Review route resolution
@@ -396,7 +411,7 @@ conversation.
 
 Review's Open, Resolved, All, and Sent views are explicit filters over every
 thread on the selected version
-([ADR 0039](decisions/0039-review-thread-views-list-sent-threads.md)). Open
+([ADR 0139](decisions/0139-review-thread-views-list-sent-threads.md)). Open
 lists open threads no dispatch holds; only these are drawn on the page and
 offered to "Send all open". Resolved lists every resolved thread, including
 threads an agent addressed, with their replies. All lists every thread, and

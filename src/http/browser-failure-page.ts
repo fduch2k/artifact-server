@@ -13,15 +13,28 @@ export const browserFailurePages = {
 export type BrowserFailurePage =
   typeof browserFailurePages[keyof typeof browserFailurePages];
 
+/** Query value `/auth/login` accepts to ask the provider for account choice. */
+export const selectAccountPrompt = "select_account";
+
+interface BrowserFailurePageAction {
+  readonly href: string;
+  readonly label: string;
+}
+
 interface BrowserFailurePageCopy {
-  readonly action: string | null;
+  readonly action: BrowserFailurePageAction | null;
   readonly explanation: string;
   readonly title: string;
 }
 
 const pageCopy = {
   admission_refused: {
-    action: null,
+    // The provider may silently reuse the refused account, so ask it to let
+    // the person choose another one.
+    action: {
+      href: `/auth/login?prompt=${selectAccountPrompt}&amp;returnTo=%2F`,
+      label: "Sign in with a different account",
+    },
     explanation:
       "Your identity provider signed you in, but this Artifact Server has not admitted your account. Ask an administrator of this Artifact Server to give you access, then open the link again.",
     title: "You do not have access yet",
@@ -33,7 +46,7 @@ const pageCopy = {
     title: "Artifact not available",
   },
   sign_in_unfinished: {
-    action: "Sign in again",
+    action: {href: "/auth/login?returnTo=%2F", label: "Sign in again"},
     explanation:
       "Signing in did not finish, for example because the sign-in page was open too long or was used twice. Open the link you wanted again, or sign in again.",
     title: "Sign-in did not finish",
@@ -42,7 +55,7 @@ const pageCopy = {
 
 /**
  * Decide whether a failed request should be answered with a page for a
- * person: a `GET` document navigation as ADR 0035 defines it. Programs,
+ * person: a `GET` document navigation as ADR 0135 defines it. Programs,
  * embedded loads, and `HEAD` requests keep the JSON error.
  */
 export function prefersBrowserFailurePage(method: string, headers: Headers): boolean {
@@ -82,7 +95,7 @@ function browserFailurePageHtml(page: BrowserFailurePage): string {
     "<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1rem}a{font-weight:600}</style>",
     `<h1>${copy.title}</h1>`,
     `<p>${copy.explanation}</p>`,
-    ...copy.action === null ? [] : [`<p><a href="/auth/login?returnTo=%2F">${copy.action}</a></p>`],
+    ...copy.action === null ? [] : [`<p><a href="${copy.action.href}">${copy.action.label}</a></p>`],
     "</html>",
     "",
   ].join("\n");

@@ -21,6 +21,8 @@ const memberIdentity: ExternalIdentity = {
   displayName: "New member",
   email: "member@example.test",
   emailVerified: true,
+  emailVerifiedAsserted: true,
+  groups: null,
   provider: oidcProvider,
   subject: "new-member",
 };
@@ -74,7 +76,7 @@ describe("OIDC admission provider and credential boundaries", () => {
     await rm(dataDirectory, {force: true, recursive: true});
   });
 
-  test("AUTH-029: an enabled browser policy cannot admit an unknown bearer identity", async () => {
+  test("AUTH-037: an enabled browser policy cannot admit an unknown bearer identity", async () => {
     const denied = await runtime.runPromise(Effect.result(
       InstallationAccessService.use((access) =>
         access.authenticateExternalIdentity(memberIdentity)
@@ -102,7 +104,7 @@ describe("OIDC admission provider and credential boundaries", () => {
     expect(await identityRepository.listMembers(installationId)).toHaveLength(2);
   });
 
-  test("AUTH-029: an enabled OIDC policy cannot admit an unknown WorkOS browser identity", async () => {
+  test("AUTH-037: an enabled OIDC policy cannot admit an unknown WorkOS browser identity", async () => {
     const denied = await runtime.runPromise(Effect.result(
       InstallationAccessService.use((access) =>
         access.completeExternalIdentity({...memberIdentity, provider: "workos"})

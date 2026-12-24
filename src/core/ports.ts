@@ -11,6 +11,7 @@ import type {
   ArtifactState,
   ArtifactVersion,
   ArtifactRecord,
+  ReviewMode,
   CanonicalManifest,
   CommentAuthor,
   DispatchedThreadFilter,
@@ -103,6 +104,7 @@ export interface PublicationSource {
 }
 
 export interface CommitNewArtifact {
+  readonly reviewMode?: ReviewMode;
   readonly accessSetting: AccessSetting;
   readonly artifactId: string;
   readonly contentToken: string;
@@ -150,12 +152,45 @@ export interface RestoreArtifactVersion {
 /** Values used to atomically change one artifact's read setting. */
 export interface ChangeArtifactAccessSetting {
   readonly accessSetting: AccessSetting;
+  /** Compare inside the write transaction, after checking for an idempotent replay. */
+  readonly expectedAccessSetting: AccessSetting;
   readonly artifactId: string;
   readonly authorizedByPrincipalId: string | null;
   readonly createdAt: string;
   readonly expectedCurrentVersionId: string;
   readonly idempotencyKey: string;
   readonly inputDigest: string;
+  readonly principalId: string;
+  readonly projectId: string;
+}
+
+/** Values used to atomically change one artifact's default review mode. */
+export interface ChangeArtifactReviewMode {
+  readonly reviewMode: ReviewMode;
+  readonly artifactId: string;
+  readonly authorizedByPrincipalId: string | null;
+  readonly createdAt: string;
+  readonly expectedCurrentVersionId: string;
+  readonly idempotencyKey: string;
+  readonly inputDigest: string;
+  readonly principalId: string;
+  readonly projectId: string;
+}
+
+/**
+ * Values used to atomically hand one artifact to a new owner. The change is
+ * recorded as a `change_access` action, because the owner decides who can see
+ * a restricted artifact.
+ */
+export interface TransferArtifactOwnership {
+  readonly artifactId: string;
+  readonly authorizedByPrincipalId: string | null;
+  readonly createdAt: string;
+  readonly expectedCurrentVersionId: string;
+  readonly idempotencyKey: string;
+  readonly inputDigest: string;
+  /** The new owner, an active member of the installation. */
+  readonly ownerPrincipalId: string;
   readonly principalId: string;
   readonly projectId: string;
 }
@@ -654,6 +689,8 @@ export interface CreateStagedUpload {
     readonly entry: CanonicalManifest["entries"][number];
     readonly storageToken: string;
   }[];
+  /** SHA-256 of the upload grant, or null when no grant was issued. */
+  readonly grantDigest: string | null;
   readonly id: string;
   readonly manifest: CanonicalManifest;
   readonly principalId: string;
@@ -693,6 +730,7 @@ export interface ArtifactRepository {
   close(): void;
   commitNewArtifact(command: CommitNewArtifact): Promise<PublishedVersion>;
   commitVersion(command: CommitArtifactVersion): Promise<PublishedVersion>;
+  changeReviewMode(command: ChangeArtifactReviewMode): Promise<ArtifactState>;
   changeAccessSetting(command: ChangeArtifactAccessSetting): Promise<ArtifactState>;
   changeTags(command: ChangeArtifactTags): Promise<ArtifactState>;
   deleteArtifact(command: DeleteArtifact): Promise<ArtifactDeletion>;
@@ -740,6 +778,7 @@ export interface ArtifactRepository {
     artifactId: string,
   ): Promise<readonly VersionRecord[]>;
   restoreVersion(command: RestoreArtifactVersion): Promise<ArtifactState>;
+  transferOwnership(command: TransferArtifactOwnership): Promise<ArtifactState>;
 }
 
 /** Persistent capabilities required by private browser content sessions. */
@@ -762,6 +801,15 @@ export interface ContentSessionRepository {
   ): Promise<ContentSessionRecord | null>;
 }
 
+/** Who owns a staged upload and which grant, if any, may append its files. */
+export interface StagedUploadGrantRecord {
+  readonly grantDigest: string | null;
+  readonly principalId: string;
+  /** When the upload's project was archived, or null while it is active. */
+  readonly projectArchivedAt: string | null;
+  readonly projectId: string;
+}
+
 export interface StagedUploadRepository {
   createStagedUpload(command: CreateStagedUpload): Promise<StagedUpload>;
   findStagedUpload(
@@ -769,6 +817,7 @@ export interface StagedUploadRepository {
     uploadId: string,
     principalId: string,
   ): Promise<StagedUpload | null>;
+  findStagedUploadGrant(uploadId: string): Promise<StagedUploadGrantRecord | null>;
   markStagedFileUploaded(
     projectId: string,
     uploadId: string,
