@@ -26,7 +26,16 @@ test.describe("WMC-002 WebMCP authority", () => {
     const fixture = await startBrowserFixture(browser);
     try {
       await installFakeModelContext(fixture.context);
+      // The default project cannot be archived, so the page lives in another one.
+      const createdProject = await fetch(`${fixture.server.baseUrl}/api/v1/projects`, {
+        body: JSON.stringify({name: "Archived later"}),
+        headers: apiHeaders(fixture.installation, "wmc-002-create-project"),
+        method: "POST",
+      });
+      const projectId = z.object({project: z.object({id: z.string()})})
+        .parse(await createdProject.json()).project.id;
       const published = (await publishNew(fixture.server, fixture.installation, {
+        projectId,
         accessSetting: "account_required",
         content: fixtureHtml,
         idempotencyKey: "wmc-002-fixture-page",
@@ -40,6 +49,7 @@ test.describe("WMC-002 WebMCP authority", () => {
         artifactId,
         body: untrustedBody,
         idempotencyKey: "wmc-002-seed-first",
+        projectId,
         path: "index.html",
         versionId: published.version.id,
       });
@@ -47,7 +57,7 @@ test.describe("WMC-002 WebMCP authority", () => {
       await localLogin(fixture);
       const page = fixture.page;
       await page.goto(
-        `${fixture.server.baseUrl}/review?project=prj_default&artifact=${artifactId}&version=${published.version.id}`,
+        `${fixture.server.baseUrl}/review?project=${projectId}&artifact=${artifactId}&version=${published.version.id}`,
       );
       await page.getByRole("tab", {name: "Comments"}).click();
       await expect(page.getByRole("article")).toHaveCount(1);
@@ -80,10 +90,10 @@ test.describe("WMC-002 WebMCP authority", () => {
       const missing = "thr_00000000-0000-4000-8000-000000000000";
       const directMissing = await page.evaluate(async (target) => {
         const response = await fetch(
-          `/api/v1/artifacts/${target.artifactId}/comments/${target.threadId}?projectId=prj_default`,
+          `/api/v1/artifacts/${target.artifactId}/comments/${target.threadId}?projectId=${target.projectId}`,
         );
         return {body: await response.json(), status: response.status};
-      }, {artifactId, threadId: missing});
+      }, {artifactId, projectId, threadId: missing});
       expect(directMissing.status).toBe(404);
       const missingCode = failureSchema.parse(directMissing.body).error.code;
       const missingFailure = await toolFailure(page, "artifact_server_reply", {
@@ -95,7 +105,7 @@ test.describe("WMC-002 WebMCP authority", () => {
       // Archiving the project removes commenting from the UI; the tools are
       // refused by the very same server rule, with the same code.
       const archived = await fetch(
-        `${fixture.server.baseUrl}/api/v1/projects/prj_default/archive`,
+        `${fixture.server.baseUrl}/api/v1/projects/${projectId}/archive`,
         {headers: apiHeaders(fixture.installation, "wmc-002-archive-project"), method: "POST"},
       );
       expect(archived.status).toBe(200);
@@ -116,7 +126,7 @@ test.describe("WMC-002 WebMCP authority", () => {
           .filter(([name]) => name === "artifact_csrf" || name === "__Host-artifact_csrf")
           .map(([, ...value]) => decodeURIComponent(value.join("=")))[0] ?? "";
         const response = await fetch(
-          `/api/v1/artifacts/${target.artifactId}/comments/${target.threadId}/replies?projectId=prj_default`,
+          `/api/v1/artifacts/${target.artifactId}/comments/${target.threadId}/replies?projectId=${target.projectId}`,
           {
             body: JSON.stringify({body: "Still here?"}),
             headers: {
@@ -128,7 +138,7 @@ test.describe("WMC-002 WebMCP authority", () => {
           },
         );
         return {body: await response.json(), status: response.status};
-      }, {artifactId, threadId: thread.id});
+      }, {artifactId, projectId, threadId: thread.id});
       expect(directArchived.status).toBeGreaterThanOrEqual(400);
       const archivedCode = failureSchema.parse(directArchived.body).error.code;
       await expect.poll(() => registeredToolNames(page)).toEqual([...expectedToolNames]);

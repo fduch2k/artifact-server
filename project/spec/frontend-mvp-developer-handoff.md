@@ -347,7 +347,7 @@ POST   /api/v1/api-keys/:keyId/revoke
 ```
 
 Artifact operations must include the selected `projectId` as a query parameter.
-When several active projects exist, the server intentionally refuses to guess.
+The server would otherwise use the default project for lists and new artifacts.
 Project names are labels; IDs are the request identity.
 
 List routes use bounded cursor pagination. Use `nextCursor`; do not fetch every

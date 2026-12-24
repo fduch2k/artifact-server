@@ -1,5 +1,6 @@
 import {Context, DateTime, Effect, Layer, Option, Schema} from "effect";
 
+import {makeProjectSelection} from "./artifact-project.js";
 import type {ApplicationClock} from "./application-clock.js";
 import {
   type AuthorizationOperations,
@@ -301,19 +302,7 @@ function makeArtifactCommentService(
   linked: LinkedArtifactService["Service"],
   visibility: ArtifactVisibilityService["Service"],
 ): ArtifactCommentOperations {
-  const resolveProjectForRead = Effect.fn(
-    "ArtifactCommentService.resolveProjectForRead",
-  )(function*(principal: Principal, projectId: string | null) {
-    return projectId === null
-      ? yield* projects.resolveActiveProject({principal, projectId})
-      : yield* projects.getProject({principal, projectId});
-  });
-
-  const resolveProjectForWrite = Effect.fn(
-    "ArtifactCommentService.resolveProjectForWrite",
-  )(function*(principal: Principal, projectId: string | null) {
-    return yield* projects.resolveActiveProject({principal, projectId});
-  });
+  const selectProject = makeProjectSelection(projects, visibility);
 
   // Comments follow the artifact: a restricted one hides its threads too.
   const requireArtifact = (
@@ -505,10 +494,7 @@ function makeArtifactCommentService(
 
   const createThread = Effect.fn("ArtifactCommentService.createThread")(
     function*(command: CreateCommentThreadCommand) {
-      const project = yield* resolveProjectForWrite(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.ofArtifactForWork(command);
       yield* authorization.requireCommentWrite(command.principal);
       const artifact = yield* requireArtifact(command.principal, project.id, command.artifactId);
       const requestedVersion = yield* requireVersion(artifact, command.versionId);
@@ -553,10 +539,7 @@ function makeArtifactCommentService(
     function*(command: ListCommentThreadsCommand) {
       const limit = yield* requirePageSize(command.limit);
       const since = yield* requireSince(command.since);
-      const project = yield* resolveProjectForRead(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.ofArtifact(command);
       yield* authorization.requireCommentRead(command.principal);
       const artifact = yield* requireArtifact(command.principal, project.id, command.artifactId);
       return yield* dependencies.repository.listThreads(artifact, {
@@ -574,10 +557,7 @@ function makeArtifactCommentService(
 
   const getThread = Effect.fn("ArtifactCommentService.getThread")(
     function*(command: ReadCommentThreadCommand) {
-      const project = yield* resolveProjectForRead(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.ofArtifact(command);
       yield* authorization.requireCommentRead(command.principal);
       const artifact = yield* requireArtifact(command.principal, project.id, command.artifactId);
       const thread = yield* requireThread(
@@ -591,10 +571,7 @@ function makeArtifactCommentService(
 
   const updateThread = Effect.fn("ArtifactCommentService.updateThread")(
     function*(command: UpdateCommentThreadCommand) {
-      const project = yield* resolveProjectForWrite(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.ofArtifactForWork(command);
       yield* authorization.requireCommentWrite(command.principal);
       const artifact = yield* requireArtifact(command.principal, project.id, command.artifactId);
       const thread = yield* requireThread(
@@ -637,10 +614,7 @@ function makeArtifactCommentService(
 
   const deleteThread = Effect.fn("ArtifactCommentService.deleteThread")(
     function*(command: ReadCommentThreadCommand) {
-      const project = yield* resolveProjectForWrite(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.ofArtifactForWork(command);
       const artifact = yield* requireArtifact(command.principal, project.id, command.artifactId);
       yield* requireCommentDeletionAuthority(command.principal, artifact);
       const thread = yield* requireThread(
@@ -662,10 +636,7 @@ function makeArtifactCommentService(
 
   const clearThreads = Effect.fn("ArtifactCommentService.clearThreads")(
     function*(command: ClearCommentThreadsCommand) {
-      const project = yield* resolveProjectForWrite(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.ofArtifactForWork(command);
       // Bulk clear: a direct human member, or the artifact-management
       // capability (spec §2).
       yield* authorization.requireCommentClear(command.principal);
@@ -692,10 +663,7 @@ function makeArtifactCommentService(
 
   const createReply = Effect.fn("ArtifactCommentService.createReply")(
     function*(command: CreateCommentReplyCommand) {
-      const project = yield* resolveProjectForWrite(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.ofArtifactForWork(command);
       yield* authorization.requireCommentWrite(command.principal);
       const artifact = yield* requireArtifact(command.principal, project.id, command.artifactId);
       const thread = yield* requireThread(
@@ -720,10 +688,7 @@ function makeArtifactCommentService(
 
   const updateReply = Effect.fn("ArtifactCommentService.updateReply")(
     function*(command: UpdateCommentReplyCommand) {
-      const project = yield* resolveProjectForWrite(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.ofArtifactForWork(command);
       yield* authorization.requireCommentWrite(command.principal);
       const artifact = yield* requireArtifact(command.principal, project.id, command.artifactId);
       const thread = yield* requireThread(
@@ -749,10 +714,7 @@ function makeArtifactCommentService(
 
   const deleteReply = Effect.fn("ArtifactCommentService.deleteReply")(
     function*(command: ReadCommentReplyCommand) {
-      const project = yield* resolveProjectForWrite(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.ofArtifactForWork(command);
       const artifact = yield* requireArtifact(command.principal, project.id, command.artifactId);
       yield* requireCommentDeletionAuthority(command.principal, artifact);
       const thread = yield* requireThread(

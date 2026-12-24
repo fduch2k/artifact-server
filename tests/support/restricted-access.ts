@@ -196,7 +196,7 @@ export class RestrictedAccessClient {
   async mcp(
     actor: KeyActor,
     name: string,
-    toolArguments: Readonly<Record<string, number | string | null>>,
+    toolArguments: McpToolArguments,
   ): Promise<McpToolAnswer> {
     const protocolVersion = "2026-07-28";
     const response = await fetch(new URL("/mcp", this.server.baseUrl), {
@@ -259,6 +259,16 @@ const mcpResponseSchema = z.object({
     structuredContent: z.unknown().optional(),
   }).loose(),
 }).loose();
+
+/** Arguments of one MCP tool call: JSON, one object level deep in lists. */
+export type McpToolArguments = Readonly<Record<
+  string,
+  | number
+  | string
+  | null
+  | Readonly<Record<string, string>>
+  | readonly Readonly<Record<string, number | string>>[]
+>>;
 
 /** One MCP tool answer, success or failure. */
 export interface McpToolAnswer {

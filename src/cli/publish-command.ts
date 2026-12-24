@@ -85,7 +85,7 @@ export function configurePublishCommand(
         .default([]),
     )
     .addOption(new Option("--artifact <id>", "artifact ID when publishing a new version"))
-    .addOption(new Option("--project <id>", "project ID; optional when one active project exists"))
+    .addOption(new Option("--project <id>", "project ID; the default project, or the artifact's own, when omitted"))
     .addOption(
       new Option(
         "--expected-version <id>",

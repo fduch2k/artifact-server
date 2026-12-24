@@ -112,6 +112,8 @@ import {
   type ArtifactState,
   type ArtifactVersion,
   commentThreadStates,
+  defaultProjectId,
+  type ProjectRecord,
   type CommentThreadPage,
   type CommentThreadRecord,
   type CommentThreadState,
@@ -1667,7 +1669,7 @@ export function createHttpApp(
         management.listProjects(context.get("principal"))
       ),
     );
-    return context.json({projects});
+    return context.json({projects: projects.map(projectResponse)});
   });
 
   app.post("/api/v1/projects", boundedJsonBody, async (context) => {
@@ -1682,7 +1684,7 @@ export function createHttpApp(
         })
       ),
     );
-    return context.json({project}, 201);
+    return context.json({project: projectResponse(project)}, 201);
   });
 
   app.get("/api/v1/projects/:projectId", async (context) => {
@@ -1696,7 +1698,7 @@ export function createHttpApp(
         })
       ),
     );
-    return context.json({project});
+    return context.json({project: projectResponse(project)});
   });
 
   app.patch(
@@ -1715,7 +1717,7 @@ export function createHttpApp(
           })
         ),
       );
-      return context.json({project});
+      return context.json({project: projectResponse(project)});
     },
   );
 
@@ -1730,7 +1732,7 @@ export function createHttpApp(
         })
       ),
     );
-    return context.json({project});
+    return context.json({project: projectResponse(project)});
   });
 
   app.post("/api/v1/projects/:projectId/unarchive", async (context) => {
@@ -1744,7 +1746,7 @@ export function createHttpApp(
         })
       ),
     );
-    return context.json({project});
+    return context.json({project: projectResponse(project)});
   });
 
   app.get("/api/v1/projects/:projectId/git-history", async (context) => {
@@ -2608,9 +2610,14 @@ export function createHttpApp(
     );
     const requestUrl = responseApplicationUrl(context, dependencies);
     const projectQuery = `?projectId=${encodeURIComponent(upload.projectId)}`;
+    // A plan made without a project commits without one, so a new version
+    // still reaches an artifact that lives in another project.
+    const commitQuery = body.projectId === undefined || body.projectId === null
+      ? ""
+      : projectQuery;
     return context.json({
       commitUrl: new URL(
-        `/api/v1/uploads/${upload.id}/commit${projectQuery}`,
+        `/api/v1/uploads/${upload.id}/commit${commitQuery}`,
         requestUrl,
       ).toString(),
       expiresAt: upload.expiresAt,
@@ -4002,6 +4009,11 @@ function updateCommentThreadCommand(
   if (changes.body !== undefined) command.body = changes.body;
   if (changes.state !== undefined) command.state = changes.state;
   return command;
+}
+
+/** A project as clients see it; the default one receives work that names none. */
+function projectResponse(project: ProjectRecord) {
+  return {...project, isDefault: project.id === defaultProjectId};
 }
 
 function artifactActionPageResponse(

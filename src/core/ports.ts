@@ -754,8 +754,9 @@ export interface ArtifactRepository {
     artifactId: string,
   ): Promise<readonly ArtifactGrant[]>;
   findArtifact(projectId: string, artifactId: string): Promise<ArtifactRecord | null>;
+  /** Includes a deleted artifact; a null project finds it by id alone. */
   findArtifactForAdministration(
-    projectId: string,
+    projectId: string | null,
     artifactId: string,
   ): Promise<ArtifactRecord | null>;
   /**

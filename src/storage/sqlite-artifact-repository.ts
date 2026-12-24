@@ -2056,7 +2056,7 @@ export class SqliteArtifactRepository implements
   }
 
   findArtifactForAdministration(
-    projectId: string,
+    projectId: string | null,
     artifactId: string,
   ): Promise<ArtifactRecord | null> {
     return Promise.resolve().then(() =>
@@ -3066,7 +3066,7 @@ export class SqliteArtifactRepository implements
   }
 
   #readArtifactIncludingDeletedOrNull(
-    projectId: string,
+    projectId: string | null,
     artifactId: string,
   ): ArtifactRecord | null {
     const row = this.#database
@@ -3082,9 +3082,9 @@ export class SqliteArtifactRepository implements
           created_at AS createdAt,
           deleted_at AS deletedAt
          FROM artifacts
-         WHERE project_id = ? AND id = ?`,
+         WHERE (? IS NULL OR project_id = ?) AND id = ?`,
       )
-      .get(projectId, artifactId);
+      .get(projectId, projectId, artifactId);
     const artifact = artifactRowSchema.nullable().parse(row ?? null);
     return artifact === null ? null : this.#withTagsAndGrants(artifact);
   }

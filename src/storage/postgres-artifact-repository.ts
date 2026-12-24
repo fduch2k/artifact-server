@@ -1834,7 +1834,7 @@ export class PostgresArtifactRepository implements
   }
 
   async findArtifactForAdministration(
-    projectId: string,
+    projectId: string | null,
     artifactId: string,
   ): Promise<ArtifactRecord | null> {
     return this.#database.run(this.#readArtifactOrNull(
@@ -3872,7 +3872,7 @@ export class PostgresArtifactRepository implements
   }
 
   #readArtifactOrNull(
-    projectId: string,
+    projectId: string | null,
     artifactId: string,
     includeDeleted: boolean,
     lock = false,
@@ -3888,7 +3888,7 @@ export class PostgresArtifactRepository implements
           current_version_id AS "currentVersionId",
           created_at AS "createdAt", deleted_at AS "deletedAt"
          FROM artifacts
-         WHERE installation_id = $1 AND project_id = $2 AND id = $3
+         WHERE installation_id = $1 AND ($2::text IS NULL OR project_id = $2) AND id = $3
            ${includeDeleted ? "" : "AND deleted_at IS NULL"}
          ${lock ? "FOR UPDATE" : ""}`,
         [installationId, projectId, artifactId],

@@ -52,9 +52,12 @@ export interface ArtifactVisibilityRepository {
     projectId: string,
     artifactId: string,
   ) => Effect.Effect<ArtifactRecord | null, ArtifactRepositoryFailure>;
-  /** Like findArtifact, but also returns a tombstoned artifact. */
+  /**
+   * Like findArtifact, but also returns a tombstoned artifact, and a null
+   * project finds the artifact by id alone.
+   */
   readonly findArtifactForAdministration: (
-    projectId: string,
+    projectId: string | null,
     artifactId: string,
   ) => Effect.Effect<ArtifactRecord | null, ArtifactRepositoryFailure>;
   readonly findCurrentVersion: (
@@ -141,6 +144,14 @@ interface ArtifactVisibilityOperations {
     projectId: string,
     artifactId: string,
   ) => Effect.Effect<VisibleArtifact, GateFailure>;
+  /**
+   * The project of an artifact named by id alone, or null when the principal
+   * may not see it, which reads the same as an artifact that does not exist.
+   */
+  readonly findProjectOf: (
+    principal: Principal,
+    artifactId: string,
+  ) => Effect.Effect<string | null, ArtifactRepositoryFailure>;
   /** Read the current version of one artifact the principal may see. */
   readonly requireCurrentVersion: (
     principal: Principal,
@@ -269,6 +280,15 @@ function makeArtifactVisibilityService(
     );
   });
 
+  const findProjectOf = Effect.fn("ArtifactVisibilityService.findProjectOf")(
+    function*(principal: Principal, artifactId: string) {
+      const artifact = yield* repository.findArtifactForAdministration(null, artifactId);
+      return artifact !== null && canSeeArtifact(principal, artifact)
+        ? artifact.projectId
+        : null;
+    },
+  );
+
   const admitCurrentVersion = Effect.fnUntraced(function*(
     principal: Principal,
     current: PublishedVersion | null,
@@ -385,6 +405,7 @@ function makeArtifactVisibilityService(
   });
 
   return ArtifactVisibilityService.of({
+    findProjectOf,
     findReplayedPublication,
     findVersion,
     findVersionOf,

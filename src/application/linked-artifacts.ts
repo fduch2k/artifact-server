@@ -38,6 +38,7 @@ import type {
   RecordSourceFreshness,
   RelinkSourceBinding,
 } from "../core/ports.js";
+import {makeProjectSelection} from "./artifact-project.js";
 import type { ApplicationClock } from "./application-clock.js";
 import type {
   ContentSecretProvider,
@@ -427,13 +428,7 @@ function makeLinkedArtifactService(
       try: run,
     });
 
-  const resolveProject = Effect.fn("LinkedArtifactService.resolveProject")(
-    function*(principal: Principal, projectId: string | null) {
-      return projectId === null
-        ? yield* projects.resolveActiveProject({principal, projectId})
-        : yield* projects.getProject({principal, projectId});
-    },
-  );
+  const selectProject = makeProjectSelection(projects, visibility);
 
   const requireBinding = Effect.fn("LinkedArtifactService.requireBinding")(
     function*(artifact: VisibleArtifact): Effect.fn.Return<
@@ -520,10 +515,7 @@ function makeLinkedArtifactService(
   const linkArtifact = Effect.fn("LinkedArtifactService.linkArtifact")(
     function*(command: LinkArtifactCommand) {
       yield* authorization.requireArtifactCreation(command.principal);
-      const project = yield* resolveProject(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.toRead(command.principal, command.projectId);
       const idempotencyKey = yield* parseIdempotencyKey(command.idempotencyKey);
       const canonical = yield* runLadder(command.path);
       const entryPath = fileNameOf(canonical);
@@ -730,10 +722,7 @@ function makeLinkedArtifactService(
 
   const captureArtifact = Effect.fn("LinkedArtifactService.captureArtifact")(
     function*(command: CaptureArtifactCommand) {
-      const project = yield* resolveProject(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.ofArtifact(command);
       const current = yield* requireVersionPublisher(
         command.principal,
         project.id,
@@ -787,10 +776,7 @@ function makeLinkedArtifactService(
 
   const relinkArtifact = Effect.fn("LinkedArtifactService.relinkArtifact")(
     function*(command: RelinkArtifactCommand) {
-      const project = yield* resolveProject(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.ofArtifact(command);
       const {artifact} = yield* requireVersionPublisher(
         command.principal,
         project.id,
@@ -855,10 +841,7 @@ function makeLinkedArtifactService(
   const observeBinding = Effect.fn("LinkedArtifactService.observeBinding")(
     function*(command: LinkedArtifactReadCommand) {
       yield* authorization.requireArtifactRead(command.principal);
-      const project = yield* resolveProject(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.ofArtifact(command);
       // A hidden artifact answers like an unknown one: no binding to report.
       const artifact = yield* visibility.requireArtifact(
         command.principal,
@@ -888,10 +871,7 @@ function makeLinkedArtifactService(
     IssuedLiveBootstrap,
     LinkedArtifactFailure
   > {
-    const project = yield* resolveProject(
-      command.principal,
-      command.projectId,
-    );
+    const project = yield* selectProject.ofArtifact(command);
     const current = yield* visibility.requireCurrentVersion(
       command.principal,
       project.id,

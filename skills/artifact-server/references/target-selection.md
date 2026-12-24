@@ -27,10 +27,11 @@ Use an explicit project ID first, then the artifact's existing project, then
 project configuration. When the user gives a project display name, call
 `project_list` on the selected server and replace the name with its stable ID
 only when exactly one active project has that name. Ask when no project or more
-than one project matches. If the server has exactly one active project, its API
-may select that project when `projectId` is omitted. Otherwise call
-`project_list` and ask instead of guessing. Never pass a display name to the
-CLI's `--project` option.
+than one project matches. When the user names no project, omit `projectId`: a
+new artifact goes to the server's default project, and a new version to the
+project its artifact is in. Say which project received the artifact. An older
+server with several projects refuses instead; then call `project_list` and ask.
+Never pass a display name to the CLI's `--project` option.
 
 If the server is available only as a CLI profile and no matching MCP connection
 can run `project_list`, a display name cannot be resolved safely with the

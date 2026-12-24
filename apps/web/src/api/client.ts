@@ -121,6 +121,8 @@ const projectSchema = z.object({
   createdAt: z.string(),
   id: z.string(),
   installationId: z.string(),
+  /** Absent where a project is named beside something else. */
+  isDefault: z.boolean().optional(),
   name: z.string(),
 });
 const projectGitHistorySettingSchema = z.object({

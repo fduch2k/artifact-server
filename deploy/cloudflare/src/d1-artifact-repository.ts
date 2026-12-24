@@ -758,14 +758,15 @@ export function createD1ArtifactRepository(
     return result.results.map((row) => grantPrincipalRowSchema.parse(row).principalId);
   };
   const readArtifactOrNull = async (
-    projectId: string,
+    projectId: string | null,
     artifactId: string,
     includeDeleted = false,
   ): Promise<ArtifactRecord | null> => {
     const [artifactResult, tagsResult, grantsResult] = await database.batch([
       database.prepare(`${artifactSelect}
-        WHERE project_id = ? AND id = ? ${includeDeleted ? "" : "AND deleted_at IS NULL"}
-      `).bind(projectId, artifactId),
+        WHERE (? IS NULL OR project_id = ?) AND id = ?
+          ${includeDeleted ? "" : "AND deleted_at IS NULL"}
+      `).bind(projectId, projectId, artifactId),
       database.prepare(`
         SELECT artifact_id AS artifactId, tag FROM artifact_tags
         WHERE artifact_id = ? ORDER BY tag

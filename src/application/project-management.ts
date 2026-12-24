@@ -10,12 +10,12 @@ import {
   type AuthorizationDenied,
   InvalidProjectName,
   ProjectArchived,
-  type ProjectConflict,
+  ProjectConflict,
   ProjectNotFound,
   ProjectSelectionRequired,
 } from "../core/errors.js";
 import type {Principal} from "../core/identity.js";
-import type {ProjectRecord} from "../core/model.js";
+import {defaultProjectId, type ProjectRecord} from "../core/model.js";
 import type {
   CreateProject,
   IdGenerator,
@@ -32,7 +32,7 @@ export interface CreateProjectCommand {
   readonly principal: Principal;
 }
 
-/** Input for selecting one active project, with omission allowed for zero-setup use. */
+/** Input for selecting one active project; omission selects the only one. */
 export interface ResolveActiveProjectCommand {
   readonly principal: Principal;
   readonly projectId: string | null;
@@ -108,6 +108,13 @@ interface ProjectManagementOperations {
   ) => Effect.Effect<ProjectRecord, ProjectManagementFailure>;
   readonly resolveActiveProject: (
     command: ResolveActiveProjectCommand,
+  ) => Effect.Effect<ProjectRecord, ProjectManagementFailure>;
+  /**
+   * The project for a request that names neither a project nor an artifact:
+   * the default one, or the only active one where the default is archived.
+   */
+  readonly resolveOmittedProject: (
+    principal: Principal,
   ) => Effect.Effect<ProjectRecord, ProjectManagementFailure>;
   readonly unarchiveProject: (
     command: ReadProjectCommand,
@@ -191,6 +198,23 @@ function makeProjectManagementService(
     });
   });
 
+  const resolveOmittedProject = Effect.fn(
+    "ProjectManagementService.resolveOmittedProject",
+  )(function*(principal: Principal) {
+    yield* authorization.requireProjectAccess(principal);
+    const project = yield* dependencies.repository.findProject(defaultProjectId);
+    if (
+      project === null ||
+      project.installationId !== dependencies.installationId ||
+      project.archivedAt !== null
+    ) {
+      // An installation could archive its default project before that was refused.
+      return yield* resolveActiveProject({principal, projectId: null});
+    }
+    yield* Effect.annotateCurrentSpan({"artifact.project.id": project.id});
+    return project;
+  });
+
   const createProject = Effect.fn("ProjectManagementService.createProject")(
     function*(command: CreateProjectCommand) {
       yield* authorization.requireProjectManagement(command.principal);
@@ -233,6 +257,11 @@ function makeProjectManagementService(
       ? project.archivedAt === null
       : project.archivedAt !== null;
     if (alreadyInRequestedState) return project;
+    if (archivedAt !== null && project.id === defaultProjectId) {
+      return yield* new ProjectConflict({
+        message: "The default project receives work that names no project, so it cannot be archived.",
+      });
+    }
     return yield* dependencies.repository.setProjectArchive({
       archivedAt,
       projectId: command.projectId,
@@ -261,6 +290,7 @@ function makeProjectManagementService(
     listProjects,
     renameProject,
     resolveActiveProject,
+    resolveOmittedProject,
     unarchiveProject,
   });
 }

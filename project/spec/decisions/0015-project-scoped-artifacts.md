@@ -21,8 +21,8 @@ Artifact Server installation
 
 There is no separate Artifact Store or Namespace object.
 
-A new installation creates one default project. Local publishing uses that
-project automatically. A team can create more projects without changing its
+A new installation creates one default project. Publishing that names no project
+uses it ([0151](0151-omitted-project.md)). A team can create more projects without changing its
 membership model. Projects do not have their own member list or access-control
 list in the first release. Account-required reads continue to use installation
 membership. Every admitted human member can manage artifacts in every project;

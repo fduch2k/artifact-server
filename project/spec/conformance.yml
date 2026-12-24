@@ -195,6 +195,20 @@ requirements:
     depends_on: [PRJ-001, PRJ-002]
     evidence: []
 
+  - id: PRJ-101
+    kind: behavior
+    behavior: A request that names no project uses the default one for a new artifact or a list, and the artifact's own project for work on an existing artifact; project lists mark the default project, which cannot be archived.
+    owner: artifact-core
+    source: {file: decisions/0151-omitted-project.md, anchor: decision}
+    acceptance:
+      behavior: {id: PRJ-101-B, description: "With two active projects, publish with and without a project over HTTP, MCP, and the CLI; then read, list versions of, comment on, tag, compare, and add a version to an artifact in the second project without naming it. Every answer carries the project it used, and HTTP and MCP project lists mark the default one."}
+      failure: {id: PRJ-101-F, description: "A named project is never replaced by another one; a restricted artifact in another project answers a member who may not see it exactly as a missing one; archiving the default project is refused with 409, and adding a version or comment to an artifact in an archived project is refused as before."}
+    deployments: *all
+    status: implementing
+    proof_gap: PRJ-101-B and PRJ-101-F run over HTTP and MCP against the local SQLite server; the CLI half is in tests/cli/local-cli.test.ts. Postgres and D1 read an artifact by id alone with the same rule but have no recorded run for this requirement.
+    depends_on: [PRJ-001, PRJ-003]
+    evidence: []
+
   - id: PRD-004
     kind: constraint
     behavior: Browser, HTTP, MCP, CLI, and Plannotator entry points use the same product and authorization services.

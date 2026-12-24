@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { Context, DateTime, Effect, Layer } from "effect";
 
+import {makeProjectSelection} from "./artifact-project.js";
 import type { ApplicationClock } from "./application-clock.js";
 import {
   type AuthorizationOperations,
@@ -419,13 +420,7 @@ function makeArtifactManagementService(
   projects: ProjectManagementService["Service"],
   visibility: ArtifactVisibilityService["Service"],
 ): ArtifactManagementOperations {
-  const resolveProjectForRead = Effect.fn(
-    "ArtifactManagementService.resolveProjectForRead",
-  )(function*(principal: Principal, projectId: string | null) {
-    return projectId === null
-      ? yield* projects.resolveActiveProject({principal, projectId})
-      : yield* projects.getProject({principal, projectId});
-  });
+  const selectProject = makeProjectSelection(projects, visibility);
 
   const requirePageSize = Effect.fn("ArtifactManagementService.requirePageSize")(
     function*(limit: number) {
@@ -453,10 +448,7 @@ function makeArtifactManagementService(
 
   const getArtifact = Effect.fn("ArtifactManagementService.getArtifact")(
     function*(command: ReadArtifactCommand) {
-      const project = yield* resolveProjectForRead(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.ofArtifact(command);
       const artifact = yield* visibility.requireArtifact(
         command.principal,
         project.id,
@@ -470,10 +462,7 @@ function makeArtifactManagementService(
 
   const getVersionDetails = Effect.fn("ArtifactManagementService.getVersionDetails")(
     function*(command: ReadArtifactVersionCommand) {
-      const project = yield* resolveProjectForRead(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.ofArtifact(command);
       const {artifact, saved: version} = yield* visibility.findVersion(
         command.principal,
         project.id,
@@ -499,10 +488,7 @@ function makeArtifactManagementService(
 
   const listVersions = Effect.fn("ArtifactManagementService.listVersions")(
     function*(command: ReadArtifactCommand) {
-      const project = yield* resolveProjectForRead(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.ofArtifact(command);
       const {versions} = yield* visibility.listVersions(
         command.principal,
         project.id,
@@ -526,10 +512,7 @@ function makeArtifactManagementService(
       yield* authorization.requireArtifactListing(command.principal);
       const tags = yield* parseArtifactTags(command.tags);
       const search = normalizeArtifactSearch(command.search);
-      const project = yield* resolveProjectForRead(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.toRead(command.principal, command.projectId);
       return yield* dependencies.repository.listArtifacts({
         comments,
         cursor: command.cursor,
@@ -554,10 +537,7 @@ function makeArtifactManagementService(
       }
       yield* authorization.requireArtifactListing(command.principal);
       const tags = yield* parseArtifactTags(command.tags);
-      const project = yield* resolveProjectForRead(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.toRead(command.principal, command.projectId);
       const restrictedScope = visibility.listingScope(command.principal);
       const entries = yield* dependencies.repository.listCatalogEntries({
         projectId: project.id,
@@ -605,10 +585,7 @@ function makeArtifactManagementService(
     "ArtifactManagementService.listArtifactActions",
   )(function*(command: ListArtifactActionsCommand) {
     const limit = yield* requirePageSize(command.limit);
-    const project = yield* resolveProjectForRead(
-      command.principal,
-      command.projectId,
-    );
+    const project = yield* selectProject.ofArtifact(command);
     const artifact = yield* visibility.requireArtifactIncludingDeleted(
       command.principal,
       project.id,
@@ -624,10 +601,7 @@ function makeArtifactManagementService(
 
   const restoreVersion = Effect.fn("ArtifactManagementService.restoreVersion")(
     function*(command: RestoreArtifactVersionCommand) {
-      const project = yield* resolveProjectForRead(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.ofArtifact(command);
       const artifact = yield* visibility.requireArtifact(
         command.principal,
         project.id,
@@ -664,10 +638,7 @@ function makeArtifactManagementService(
       command: ChangeArtifactAccessCommand,
       requiredAccessSetting = command.expectedAccessSetting,
     ) {
-      const project = yield* resolveProjectForRead(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.ofArtifact(command);
       const artifact = yield* visibility.requireArtifact(
         command.principal,
         project.id,
@@ -712,7 +683,7 @@ function makeArtifactManagementService(
 
   const changeReviewMode = Effect.fn("ArtifactManagementService.changeReviewMode")(
     function*(command: ChangeArtifactReviewModeCommand) {
-      const project = yield* resolveProjectForRead(command.principal, command.projectId);
+      const project = yield* selectProject.ofArtifact(command);
       const artifact = yield* visibility.requireArtifact(
         command.principal,
         project.id,
@@ -745,10 +716,7 @@ function makeArtifactManagementService(
 
   const changeTags = Effect.fn("ArtifactManagementService.changeTags")(
     function*(command: ChangeArtifactTagsCommand) {
-      const project = yield* resolveProjectForRead(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.ofArtifact(command);
       const artifact = yield* visibility.requireArtifact(
         command.principal,
         project.id,
@@ -782,10 +750,7 @@ function makeArtifactManagementService(
 
   const deleteArtifact = Effect.fn("ArtifactManagementService.deleteArtifact")(
     function*(command: DeleteArtifactCommand) {
-      const project = yield* resolveProjectForRead(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.ofArtifact(command);
       const artifact = yield* visibility.requireArtifactIncludingDeleted(
         command.principal,
         project.id,
@@ -829,10 +794,7 @@ function makeArtifactManagementService(
 
   const grantAccess = Effect.fn("ArtifactManagementService.grantAccess")(
     function*(command: ChangeArtifactGrantCommand) {
-      const project = yield* resolveProjectForRead(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.ofArtifact(command);
       const artifact = yield* visibility.requireArtifact(
         command.principal,
         project.id,
@@ -858,10 +820,7 @@ function makeArtifactManagementService(
 
   const revokeAccess = Effect.fn("ArtifactManagementService.revokeAccess")(
     function*(command: ChangeArtifactGrantCommand) {
-      const project = yield* resolveProjectForRead(
-        command.principal,
-        command.projectId,
-      );
+      const project = yield* selectProject.ofArtifact(command);
       const artifact = yield* visibility.requireArtifact(
         command.principal,
         project.id,
@@ -886,10 +845,7 @@ function makeArtifactManagementService(
   const listSharedMembers = Effect.fn(
     "ArtifactManagementService.listSharedMembers",
   )(function*(command: ReadArtifactCommand) {
-    const project = yield* resolveProjectForRead(
-      command.principal,
-      command.projectId,
-    );
+    const project = yield* selectProject.ofArtifact(command);
     const artifact = yield* visibility.requireArtifact(
       command.principal,
       project.id,
@@ -916,10 +872,7 @@ function makeArtifactManagementService(
   const transferOwnership = Effect.fn(
     "ArtifactManagementService.transferOwnership",
   )(function*(command: TransferArtifactOwnershipCommand) {
-    const project = yield* resolveProjectForRead(
-      command.principal,
-      command.projectId,
-    );
+    const project = yield* selectProject.ofArtifact(command);
     const artifact = yield* visibility.requireArtifact(
       command.principal,
       project.id,

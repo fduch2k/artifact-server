@@ -96,15 +96,15 @@ resolve the owning project from the committed version record.
 
 MCP discovery explains the hierarchy in plain language. MCP exposes project
 listing and project management, and every publish or list call returns the
-selected project ID with the artifact and version IDs. When one default project
-is the only project, an agent may omit the project and the server selects that
-default. When several active projects exist, an omitted project on a create or
-list operation returns a short error that names the available projects instead
-of guessing.
+selected project ID with the artifact and version IDs. A create or list
+operation without a project uses the default project, and an operation on an
+existing artifact uses that artifact's own project
+([0151](decisions/0151-omitted-project.md)).
 
 `artifactserver publish` accepts an explicit `--project <id>` option. When the
-caller omits it, the server selects the only active project. Local first-run use
-therefore continues to work without a project setup step. Persisting a preferred
+caller omits it, the server selects the default project, or the artifact's own
+project for a new version. Local first-run use therefore continues to work
+without a project setup step. Persisting a preferred
 project in client connection state is a separate usability improvement, not a
 requirement of this phase.
 

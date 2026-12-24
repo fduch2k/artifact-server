@@ -58,6 +58,7 @@ import {
   type CommentThreadRecord,
   type PageCursor,
   type PublishedVersion,
+  defaultProjectId,
   type ProjectRecord,
   type RegisteredAgentRecord,
   type SourceBindingRecord,
@@ -160,6 +161,7 @@ const projectProjectionSchema = z.object({
   archivedAt: z.string().nullable(),
   createdAt: z.string(),
   id: z.string(),
+  isDefault: z.boolean(),
   name: z.string(),
 }).strict();
 const projectGitHistorySettingSchema = z.object({
@@ -641,7 +643,7 @@ export function createArtifactMcpServer(
     {
       title: "List projects",
       description:
-        "List this installation's projects. Use a returned project ID in artifact tools when more than one active project exists.",
+        "List this installation's projects and mark the default one. A new artifact that names no projectId goes to the default project; pass a returned project ID to publish or list elsewhere.",
       inputSchema: z.object({}).strict(),
       outputSchema: z.object({
         projects: z.array(projectProjectionSchema),
@@ -663,7 +665,7 @@ export function createArtifactMcpServer(
     {
       title: "Create a project",
       description:
-        "Create a project in this installation. After a second active project exists, artifact tools require projectId.",
+        "Create a project in this installation. Artifacts still go to the default project unless projectId names this one.",
       inputSchema: z.object({
         name: z.string().trim().min(1).max(120),
       }).strict(),
@@ -1310,7 +1312,7 @@ export function createArtifactMcpServer(
     {
       title: "Commit an uploaded version",
       description:
-        "After every upload-plan URL has received its exact file bytes, commit the upload as a new artifact or an optimistic new version. Returns a durable review URL for the exact version; give that URL to the user first. Retrying the same idempotency key and input returns the original result.",
+        "After every upload-plan URL has received its exact file bytes, commit the upload as a new artifact or an optimistic new version. Returns a durable review URL for the exact version; give that URL to the user first. Pass projectId only when artifact_create_upload was given one. Retrying the same idempotency key and input returns the original result.",
       inputSchema: z.object({
         idempotencyKey: idempotencyKeySchema,
         projectId: optionalProjectIdSchema,
@@ -2428,7 +2430,7 @@ function agentInstructions(mode: "local" | "remote"): string {
   return [
     "Artifact Server stores actual files as immutable versions. It does not accept inline HTML, CSS, JavaScript, base64, or invented file contents through MCP.",
     "Start with artifact_capabilities when you do not know this installation's limits.",
-    "Artifacts belong to projects. Omit projectId only when the installation has one active project; otherwise call project_list and choose explicitly.",
+    "Artifacts belong to projects. Without projectId a new artifact and a list use the default project; pass the ID of another project from project_list to use that one. A tool that takes an artifactId finds the artifact's own project, so omit projectId there.",
     "For publishing, inspect the selected file or finished directory on the client, compute each relative path, byte length, media type, and SHA-256 fingerprint, call artifact_create_upload, PUT the exact bytes to every returned uploadUrl with Authorization: Bearer <uploadGrant.token>, then call artifact_commit_upload. The upload grant works only for that upload; never print it or repeat it in chat.",
     "After publishing, always give the user links.review first so they can see the exact version full screen and comment. Mention links.version second when the raw artifact is useful. Do not put content bootstrap URLs or credentials in chat.",
     "When publishing a new version, first call artifact_get and pass its current version ID as expectedCurrentVersionId. On conflict, inspect the new current version before retrying.",
@@ -2479,7 +2481,7 @@ function capabilities(
     },
     projects: {
       omittedProjectRule:
-        "Omission selects the only active project. Multiple active projects require an explicit projectId.",
+        "Omission selects the default project for new artifacts and lists, and the artifact's own project for an existing artifact.",
       scope: "project" as const,
     },
     sharing: {
@@ -2535,6 +2537,7 @@ function projectProjection(project: ProjectRecord) {
     archivedAt: project.archivedAt,
     createdAt: project.createdAt,
     id: project.id,
+    isDefault: project.id === defaultProjectId,
     name: project.name,
   };
 }
