@@ -1,6 +1,10 @@
 import {Effect, Schema, type Redacted} from "effect";
 import {getDomain} from "tldts";
 
+import {
+  defaultSessionLifetimeHours,
+  SessionLifetimeHours,
+} from "../core/session-lifetime.ts";
 import {findUnsafeCloudDeploymentValue} from
   "./cloud-deployment-secret-safety.ts";
 
@@ -28,6 +32,12 @@ const hostname = Schema.String.check(
 const email = Schema.String.check(
   Schema.isPattern(/^[^\s@]+@[^\s@]+\.[^\s@]+$/u),
   Schema.isMaxLength(320),
+);
+const emailDomain = Schema.String.check(
+  Schema.isMaxLength(253),
+  Schema.isPattern(
+    /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/u,
+  ),
 );
 const installationName = Schema.String.check(
   Schema.isPattern(/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/u),
@@ -129,6 +139,9 @@ const sharedInputFields = {
   resourceTags: resourceTags.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed({})),
   ),
+  sessionLifetimeHours: SessionLifetimeHours.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(defaultSessionLifetimeHours)),
+  ),
   workosApiKeySecretRef: Schema.optionalKey(providerResourceIdentifier),
   workosClientId: Schema.optionalKey(identifier),
   workosIssuer: Schema.optionalKey(httpsUrl),
@@ -192,6 +205,8 @@ export const CloudflareCloudDeploymentInput = Schema.Struct({
   cloudflareAccountId: identifier,
   cloudflareArtifactsNamespace: Schema.optionalKey(cloudflareArtifactsNamespace),
   compatibilityDate,
+  oidcAllowedEmailDomains: Schema.optionalKey(Schema.Array(emailDomain)),
+  oidcAutoAdmit: Schema.optionalKey(Schema.Boolean),
   oidcClientId: Schema.optionalKey(identifier),
   oidcClientSecretRef: Schema.optionalKey(providerResourceIdentifier),
   oidcIssuer: Schema.optionalKey(httpsUrl),
@@ -278,6 +293,8 @@ export const CloudDeploymentInput = uncheckedCloudDeploymentInput.check(
     }
     if (input.target === "cloudflare") {
       const oidcPresence = [
+        input.oidcAllowedEmailDomains,
+        input.oidcAutoAdmit,
         input.oidcClientId,
         input.oidcClientSecretRef,
         input.oidcIssuer,
@@ -290,7 +307,7 @@ export const CloudDeploymentInput = uncheckedCloudDeploymentInput.check(
       ) {
         issues.push({
           issue:
-            "OIDC issuer and client must be configured together; secret reference and scopes are optional",
+            "OIDC issuer and client must be configured together; secret reference, scopes, and automatic admission are optional",
           path: ["oidcClientId"],
         });
       }

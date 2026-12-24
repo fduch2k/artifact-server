@@ -270,7 +270,7 @@ describe("Cloudflare D1 agent dispatch", () => {
     expect(deliveredDispatch.state).toBe("delivered");
     expect(deliveredDispatch.deliveredAt).not.toBeNull();
     await expectDeleteBlocked(worker, published, first);
-    // DSP-018: an agent holding a delivered dispatch cannot be forgotten.
+    // DSP-118: an agent holding a delivered dispatch cannot be forgotten.
     const forgetBusy = await request(worker, `/api/v1/agents/${agent.id}`, {
       method: "DELETE",
     });
@@ -375,7 +375,7 @@ describe("Cloudflare D1 agent dispatch", () => {
       agentListSchema,
     );
     expect(remaining.items.map(({id}) => id)).toEqual([bystander.id]);
-    // DSP-017: an idle agent is forgotten and leaves the listing at once.
+    // DSP-117: an idle agent is forgotten and leaves the listing at once.
     const forgotten = await request(worker, `/api/v1/agents/${bystander.id}`, {
       method: "DELETE",
     });
@@ -521,7 +521,7 @@ describe("Cloudflare D1 agent dispatch", () => {
       try {
         expect(schemaVersionRowSchema.parse(upgraded.prepare(
           "SELECT version FROM artifact_server_schema WHERE component = 'runtime'",
-        ).get()).version).toBe(11);
+        ).get()).version).toBe(13);
         expect(z.array(tableColumnRowSchema)
           .parse(upgraded.prepare("PRAGMA table_info(comment_threads)").all())
           .map(({name}) => name)).toContain("dispatch_id");

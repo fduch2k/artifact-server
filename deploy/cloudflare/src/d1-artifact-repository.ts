@@ -44,6 +44,7 @@ import {
 } from "../../../src/storage/agent-dispatch-storage.js";
 import {
   accessSettings,
+  reviewModes,
   agentBeaconStates,
   agentDispatchStates,
   artifactActionKinds,
@@ -92,7 +93,9 @@ import type {
   ArtifactRepository,
   CancelAgentDispatch,
   ChangeArtifactAccessSetting,
+  ChangeArtifactReviewMode,
   ChangeArtifactTags,
+  TransferArtifactOwnership,
   ClearCommentThreads,
   CommentRepository,
   CommitArtifactVersion,
@@ -157,6 +160,7 @@ const accessSettingSchema = z.enum([
   accessSettings.publicLink,
   accessSettings.restricted,
 ]);
+const reviewModeSchema = z.enum([reviewModes.annotate, reviewModes.interact]);
 const dispositionSchema = z.enum([
   fileDispositions.attachment,
   fileDispositions.inline,
@@ -169,6 +173,7 @@ const uploadStatusSchema = z.enum([
 ]);
 const actionSchema = z.enum([
   artifactActionKinds.changeAccess,
+  artifactActionKinds.changeReviewMode,
   artifactActionKinds.changeTags,
   artifactActionKinds.commentCreate,
   artifactActionKinds.commentDelete,
@@ -180,6 +185,12 @@ const actionSchema = z.enum([
   artifactActionKinds.publish,
   artifactActionKinds.restore,
 ]);
+const stagedUploadGrantRowSchema = z.object({
+  grantDigest: z.string().nullable(),
+  principalId: z.string(),
+  projectArchivedAt: z.string().nullable(),
+  projectId: z.string(),
+});
 const projectRowSchema = z.object({
   archivedAt: z.string().nullable(),
   createdAt: z.string(),
@@ -288,6 +299,7 @@ const gitHistoryMappingRowSchema = z.object({
   versionId: z.string(),
 });
 const artifactRowSchema = z.object({
+  reviewMode: reviewModeSchema,
   accessSetting: accessSettingSchema,
   createdAt: z.string(),
   ownerPrincipalId: z.string().nullable(),
@@ -333,6 +345,7 @@ const entryRowSchema = z.object({
   size: z.number().int().nonnegative(),
 });
 const idempotencyRowSchema = z.object({
+  reviewMode: reviewModeSchema,
   accessSetting: accessSettingSchema.nullable(),
   artifactId: z.string(),
   inputDigest: z.string(),
@@ -530,6 +543,7 @@ const versionContentRowSchema = z.object({
   disposition: dispositionSchema,
   isCurrent: z.union([z.literal(0), z.literal(1)]).transform((value) => value === 1),
   mediaType: z.string(),
+  ownerPrincipalId: z.string().nullable(),
   path: z.string(),
   projectId: z.string(),
   sha256: z.string(),
@@ -539,6 +553,7 @@ const versionContentRowSchema = z.object({
 
 const artifactSelect = `
   SELECT id, project_id AS projectId, name,
+    review_mode AS reviewMode,
     ${accessSettingSql()} AS accessSetting,
     owner_principal_id AS ownerPrincipalId,
     current_version_id AS currentVersionId,
@@ -611,7 +626,7 @@ const commentReplyScope = `FROM comment_threads t
   JOIN comment_replies r ON r.thread_id = t.id AND r.id = ?
   WHERE t.id = ? AND t.project_id = ? AND t.artifact_id = ?`;
 const idempotencySelect = `
-  SELECT ${accessSettingSql()} AS accessSetting, artifact_id AS artifactId,
+  SELECT review_mode AS reviewMode, ${accessSettingSql()} AS accessSetting, artifact_id AS artifactId,
     input_digest AS inputDigest, operation, tags_json AS tagsJson,
     version_id AS versionId
   FROM idempotency_records
@@ -811,7 +826,8 @@ export function createD1ArtifactRepository(
         message: "The idempotency key was already used with different input.",
       });
     }
-    return readPublishedVersion(projectId, record.versionId, true);
+    const published = await readPublishedVersion(projectId, record.versionId, true);
+    return {...published, artifact: {...published.artifact, reviewMode: record.reviewMode}};
   };
   const readStagedUploadOrNull = async (
     projectId: string,
@@ -902,6 +918,7 @@ export function createD1ArtifactRepository(
     replayed: boolean,
     accessSetting?: ArtifactRecord["accessSetting"],
     tags?: readonly string[],
+    reviewMode?: ArtifactRecord["reviewMode"],
   ): Promise<ArtifactState> => {
     const artifact = await readArtifact(projectId, artifactId);
     const version = await readVersionOrNull(projectId, versionId, artifactId);
@@ -912,6 +929,7 @@ export function createD1ArtifactRepository(
         accessSetting: accessSetting ?? artifact.accessSetting,
         currentVersionId: versionId,
         tags: tags ?? artifact.tags,
+        reviewMode: reviewMode ?? artifact.reviewMode,
       },
       replayed,
       version,
@@ -1019,8 +1037,8 @@ export function createD1ArtifactRepository(
   ) => database.prepare(`
     INSERT INTO idempotency_records (
       project_id, idempotency_key, input_digest, artifact_id, version_id,
-      operation, access_setting, restricted, tags_json, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      operation, access_setting, restricted, tags_json, created_at, review_mode
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT review_mode FROM artifacts WHERE id = ?))
   `).bind(
     command.projectId,
     command.idempotencyKey,
@@ -1032,6 +1050,7 @@ export function createD1ArtifactRepository(
     accessSetting !== null && storedAccessSetting(accessSetting).restricted ? 1 : 0,
     tagsJson,
     command.createdAt,
+    command.artifactId,
   );
   const mutationGuardStatements = (
     id: string,
@@ -1158,6 +1177,10 @@ export function createD1ArtifactRepository(
     FROM git_history_project_settings setting
     WHERE setting.installation_id = ? AND setting.project_id = ?
       AND setting.enabled = 1
+      AND NOT EXISTS (
+        SELECT 1 FROM artifacts
+        WHERE project_id = ? AND id = ? AND restricted = 1
+      )
   `).bind(
     d1MirrorJobId(versionId),
     artifactId,
@@ -1167,10 +1190,71 @@ export function createD1ArtifactRepository(
     createdAt,
     installationId,
     projectId,
+    projectId,
+    artifactId,
   );
+  /**
+   * End every content session and bootstrap of an artifact not held by its
+   * owner or a member it is shared with.
+   */
+  const revokeContentExceptOwnerAndGrantees = (
+    projectId: string,
+    artifactId: string,
+    ownerPrincipalId: string | null,
+  ): D1PreparedStatement[] =>
+    ["content_sessions", "content_bootstraps"].map((table) => database.prepare(`
+      DELETE FROM ${table}
+      WHERE project_id = ? AND artifact_id = ?
+        AND (? IS NULL OR principal_id <> ?)
+        AND principal_id NOT IN (
+          SELECT principal_id FROM artifact_grants WHERE artifact_id = ?
+        )
+    `).bind(projectId, artifactId, ownerPrincipalId, ownerPrincipalId, artifactId));
+
+  /**
+   * Stop mirroring a restricted artifact: retire its queued mirror jobs and
+   * queue deletion of any repository already pushed. A job already claimed
+   * finds the artifact ineligible at completion and deletes the repository.
+   */
+  const mirrorWithdrawalStatements = (
+    projectId: string,
+    artifactId: string,
+    createdAt: string,
+  ): D1PreparedStatement[] => [
+    database.prepare(`
+      UPDATE git_history_jobs SET state = 'done', lease_expires_at = NULL,
+        last_error = 'artifact_restricted', updated_at = ?
+      WHERE installation_id = ? AND project_id = ? AND artifact_id = ?
+        AND kind = 'mirror-version' AND state = 'queued'
+    `).bind(createdAt, installationId, projectId, artifactId),
+    database.prepare(`
+      INSERT OR IGNORE INTO git_history_jobs (
+        id, installation_id, project_id, artifact_id, version_id,
+        kind, state, attempts, available_at, created_at, updated_at
+      )
+      SELECT ?, installation_id, project_id, artifact_id, NULL,
+        'delete-repository', 'queued', 0, ?, ?, ?
+      FROM git_history_repositories
+      WHERE installation_id = ? AND project_id = ? AND artifact_id = ?
+        AND status <> 'deleted'
+    `).bind(
+      gitHistoryJobId(gitHistoryJobKinds.deleteRepository, artifactId, null),
+      createdAt,
+      createdAt,
+      createdAt,
+      installationId,
+      projectId,
+      artifactId,
+    ),
+    database.prepare(`
+      UPDATE git_history_repositories SET status = 'deleting', updated_at = ?
+      WHERE installation_id = ? AND project_id = ? AND artifact_id = ?
+        AND status <> 'deleted'
+    `).bind(createdAt, installationId, projectId, artifactId),
+  ];
   const managementReplay = async (
     command: {readonly idempotencyKey: string; readonly inputDigest: string; readonly projectId: string},
-    operation: typeof artifactActionKinds.changeAccess | typeof artifactActionKinds.changeTags |
+    operation: typeof artifactActionKinds.changeReviewMode | typeof artifactActionKinds.changeAccess | typeof artifactActionKinds.changeTags |
       typeof artifactActionKinds.restore,
   ): Promise<ArtifactState | null> => {
     const record = await readIdempotency(command.projectId, command.idempotencyKey);
@@ -1188,6 +1272,7 @@ export function createD1ArtifactRepository(
       true,
       record.accessSetting ?? undefined,
       tags,
+      record.reviewMode,
     );
   };
   const applyManagementMutation = async (
@@ -1196,7 +1281,7 @@ export function createD1ArtifactRepository(
       readonly inputDigest: string;
       readonly projectId: string;
     },
-    operation: typeof artifactActionKinds.changeAccess |
+    operation: typeof artifactActionKinds.changeReviewMode | typeof artifactActionKinds.changeAccess |
       typeof artifactActionKinds.changeTags |
       typeof artifactActionKinds.restore,
     statements: D1PreparedStatement[],
@@ -1680,6 +1765,7 @@ export function createD1ArtifactRepository(
           WHERE version.project_id = ?
             AND artifact.project_id = ?
             AND artifact.deleted_at IS NULL
+            AND artifact.restricted = 0
         ), version_totals AS (
           SELECT active.id,
             COALESCE(SUM(entry.size), 0) AS totalBytes,
@@ -1692,7 +1778,8 @@ export function createD1ArtifactRepository(
         )
         SELECT
           (SELECT COUNT(*) FROM artifacts
-            WHERE project_id = ? AND deleted_at IS NULL) AS repositories,
+            WHERE project_id = ? AND deleted_at IS NULL
+              AND restricted = 0) AS repositories,
           (SELECT COUNT(*) FROM active_versions) AS versions,
           COALESCE(SUM(CASE
             WHEN eligibleBytes > ? THEN ? ELSE eligibleBytes
@@ -1784,6 +1871,7 @@ export function createD1ArtifactRepository(
             AND mapping.version_id = version.id
             AND mapping.status = 'recorded'
           WHERE version.project_id = ? AND artifact.deleted_at IS NULL
+            AND artifact.restricted = 0
             AND mapping.version_id IS NULL AND setting.enabled = 1
         `).bind(
           setting.updatedAt,
@@ -1810,6 +1898,18 @@ export function createD1ArtifactRepository(
         WHERE installation_id = ? AND state = 'claimed'
           AND lease_expires_at <= ?
       `).bind(now, now, installationId, now).run();
+      // A mirror job never runs for a restricted artifact, however queued.
+      await database.prepare(`
+        UPDATE git_history_jobs SET state = 'done', lease_expires_at = NULL,
+          last_error = 'artifact_restricted', updated_at = ?
+        WHERE installation_id = ? AND kind = 'mirror-version' AND state = 'queued'
+          AND EXISTS (
+            SELECT 1 FROM artifacts artifact
+            WHERE artifact.project_id = git_history_jobs.project_id
+              AND artifact.id = git_history_jobs.artifact_id
+              AND artifact.restricted = 1
+          )
+      `).bind(now, installationId).run();
       const result = await database.prepare(`
         UPDATE git_history_jobs
         SET state = 'claimed', attempts = attempts + 1,
@@ -1974,7 +2074,8 @@ export function createD1ArtifactRepository(
             JOIN git_history_jobs claimed
               ON claimed.installation_id = ? AND claimed.id = ?
             WHERE artifact.project_id = ? AND artifact.id = ?
-              AND artifact.deleted_at IS NULL AND claimed.state = 'claimed'
+              AND artifact.deleted_at IS NULL AND artifact.restricted = 0
+              AND claimed.state = 'claimed'
           )
         `).bind(
           installationId,
@@ -2044,7 +2145,7 @@ export function createD1ArtifactRepository(
             AND artifact.id = repository.artifact_id
           WHERE repository.installation_id = ? AND repository.project_id = ?
             AND repository.artifact_id = ? AND repository.status <> 'deleted'
-            AND artifact.deleted_at IS NOT NULL
+            AND (artifact.deleted_at IS NOT NULL OR artifact.restricted = 1)
         `).bind(
           gitHistoryJobId(
             gitHistoryJobKinds.deleteRepository,
@@ -2064,7 +2165,7 @@ export function createD1ArtifactRepository(
             AND status <> 'deleted' AND EXISTS (
               SELECT 1 FROM artifacts artifact
               WHERE artifact.project_id = ? AND artifact.id = ?
-                AND artifact.deleted_at IS NOT NULL
+                AND (artifact.deleted_at IS NOT NULL OR artifact.restricted = 1)
             )
         `).bind(
           completedAt,
@@ -2220,8 +2321,9 @@ export function createD1ArtifactRepository(
         database.prepare(`
           INSERT INTO staged_uploads (
             id, project_id, principal_id, status, manifest_digest, entry_path,
-            routing_mode, created_at, expires_at, committed_version_id
-          ) VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, NULL)
+            routing_mode, created_at, expires_at, committed_version_id,
+            grant_digest
+          ) VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, NULL, ?)
         `).bind(
           command.id,
           command.projectId,
@@ -2231,6 +2333,7 @@ export function createD1ArtifactRepository(
           command.manifest.routingMode,
           command.createdAt,
           command.expiresAt,
+          command.grantDigest,
         ),
         // `uploaded_at` stays out of the column list so it defaults to NULL:
         // every bound column costs part of the per-statement budget.
@@ -2257,6 +2360,18 @@ export function createD1ArtifactRepository(
       return upload;
     },
     findStagedUpload: readStagedUploadOrNull,
+    findStagedUploadGrant: async (uploadId: string) => {
+      const row = await database.prepare(`
+        SELECT upload.grant_digest AS grantDigest,
+          upload.principal_id AS principalId,
+          project.archived_at AS projectArchivedAt,
+          upload.project_id AS projectId
+        FROM staged_uploads AS upload
+        JOIN projects AS project ON project.id = upload.project_id
+        WHERE upload.id = ?
+      `).bind(uploadId).first();
+      return stagedUploadGrantRowSchema.nullable().parse(row ?? null);
+    },
     markStagedFileUploaded: async (
       projectId,
       uploadId,
@@ -2311,8 +2426,9 @@ export function createD1ArtifactRepository(
           database.prepare(`
             INSERT INTO artifacts (
               id, project_id, name, search_name, access_setting, restricted,
-              owner_principal_id, current_version_id, created_at, deleted_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL)
+              review_mode, owner_principal_id, current_version_id, created_at,
+              deleted_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL)
           `).bind(
             command.artifactId,
             command.projectId,
@@ -2320,6 +2436,7 @@ export function createD1ArtifactRepository(
             normalizeArtifactSearchText(command.name),
             storedAccessSetting(command.accessSetting).accessSetting,
             storedAccessSetting(command.accessSetting).restricted ? 1 : 0,
+            command.reviewMode ?? reviewModes.annotate,
             command.principalId,
             command.createdAt,
           ),
@@ -2552,6 +2669,7 @@ export function createD1ArtifactRepository(
       const result = await database.prepare(`
         SELECT * FROM (
           SELECT id, project_id AS projectId, name,
+            review_mode AS reviewMode,
             ${accessSettingSql()} AS accessSetting,
             owner_principal_id AS ownerPrincipalId,
             current_version_id AS currentVersionId,
@@ -2618,6 +2736,7 @@ export function createD1ArtifactRepository(
           artifact.id AS artifactId,
           artifact.project_id AS projectId,
           artifact.name AS artifactName,
+          artifact.review_mode AS reviewMode,
           artifact.access_setting AS accessSetting,
           artifact.owner_principal_id AS ownerPrincipalId,
           artifact.current_version_id AS currentVersionId,
@@ -2659,6 +2778,7 @@ export function createD1ArtifactRepository(
       );
       const artifacts = await Promise.all(parsedRows.map(async (row) => ({
         accessSetting: row.accessSetting,
+        reviewMode: row.reviewMode,
         createdAt: row.artifactCreatedAt,
         currentVersionId: row.currentVersionId,
         deletedAt: row.artifactDeletedAt,
@@ -2694,7 +2814,8 @@ export function createD1ArtifactRepository(
     },
     findVersionContent: async (contentToken, requestedPath, fallback) => {
       const row = await database.prepare(`
-        SELECT ${accessSettingSql("a")} AS accessSetting, a.id AS artifactId,
+        SELECT a.review_mode AS reviewMode, ${accessSettingSql("a")} AS accessSetting, a.id AS artifactId,
+          a.owner_principal_id AS ownerPrincipalId,
           a.project_id AS projectId, v.content_token AS contentToken,
           v.id AS versionId, e.path, e.size, e.media_type AS mediaType,
           e.sha256, e.disposition,
@@ -2735,7 +2856,11 @@ export function createD1ArtifactRepository(
         artifactId: parsed.artifactId,
         contentToken: parsed.contentToken,
         entry,
+        grantedPrincipalIds: parsed.accessSetting === accessSettings.restricted
+          ? await readGrantedPrincipalIds(parsed.artifactId)
+          : [],
         isCurrent: parsed.isCurrent,
+        ownerPrincipalId: parsed.ownerPrincipalId,
         projectId: parsed.projectId,
         versionId: parsed.versionId,
       };
@@ -2749,24 +2874,31 @@ export function createD1ArtifactRepository(
       assertCurrent(artifact, command.expectedCurrentVersionId);
       const stored = storedAccessSetting(command.accessSetting);
       // Content opened by anyone but the owner and the members it is shared
-      // with stops serving in the same batch.
+      // with stops serving, and the artifact leaves the Git history mirror, in
+      // the same batch.
       const revocations = stored.restricted
-        ? ["content_sessions", "content_bootstraps"].map((table) => database.prepare(`
-          DELETE FROM ${table}
-          WHERE project_id = ? AND artifact_id = ?
-            AND (? IS NULL OR principal_id <> ?)
-            AND principal_id NOT IN (
-              SELECT principal_id FROM artifact_grants WHERE artifact_id = ?
-            )
-        `).bind(
-          command.projectId,
-          command.artifactId,
-          artifact.ownerPrincipalId,
-          artifact.ownerPrincipalId,
-          command.artifactId,
-        ))
+        ? [
+          ...revokeContentExceptOwnerAndGrantees(
+            command.projectId,
+            command.artifactId,
+            artifact.ownerPrincipalId,
+          ),
+          ...mirrorWithdrawalStatements(
+            command.projectId,
+            command.artifactId,
+            command.createdAt,
+          ),
+        ]
         : [];
       return applyManagementMutation(command, artifactActionKinds.changeAccess, [
+        // D1 batches are atomic. Check access inside the batch, before revocations or audit writes.
+        ...mutationGuardStatements(
+          `access:${command.projectId}:${command.idempotencyKey}`,
+          `SELECT 1 FROM artifacts
+           WHERE project_id = ? AND id = ? AND current_version_id = ?
+             AND deleted_at IS NULL AND ${accessSettingSql()} = ?`,
+          [command.projectId, command.artifactId, command.expectedCurrentVersionId, command.expectedAccessSetting],
+        ),
         database.prepare(`
           UPDATE artifacts SET access_setting = ?, restricted = ?
           WHERE project_id = ? AND id = ? AND current_version_id = ? AND deleted_at IS NULL
@@ -2798,6 +2930,97 @@ export function createD1ArtifactRepository(
           command.expectedCurrentVersionId,
           false,
           command.accessSetting,
+        ));
+    },
+    transferOwnership: async (command: TransferArtifactOwnership) => {
+      const replay = await managementReplay(command, artifactActionKinds.changeAccess);
+      if (replay !== null) return replay;
+      const artifact = await readArtifact(command.projectId, command.artifactId);
+      assertCurrent(artifact, command.expectedCurrentVersionId);
+      const stored = storedAccessSetting(artifact.accessSetting);
+      // The previous owner's open content stops serving in the same batch,
+      // unless the artifact is also shared with them.
+      const revocations = stored.restricted
+        ? revokeContentExceptOwnerAndGrantees(
+          command.projectId,
+          command.artifactId,
+          command.ownerPrincipalId,
+        )
+        : [];
+      return applyManagementMutation(command, artifactActionKinds.changeAccess, [
+        database.prepare(`
+          UPDATE artifacts SET owner_principal_id = ?
+          WHERE project_id = ? AND id = ? AND current_version_id = ? AND deleted_at IS NULL
+        `).bind(
+          command.ownerPrincipalId,
+          command.projectId,
+          command.artifactId,
+          command.expectedCurrentVersionId,
+        ),
+        // The new owner sees the artifact as its owner, so a grant is redundant.
+        database.prepare(
+          "DELETE FROM artifact_grants WHERE artifact_id = ? AND principal_id = ?",
+        ).bind(command.artifactId, command.ownerPrincipalId),
+        ...revocations,
+        actionStatement(command, command.expectedCurrentVersionId, artifactActionKinds.changeAccess),
+        idempotencyStatement(
+          command,
+          command.expectedCurrentVersionId,
+          artifactActionKinds.changeAccess,
+          artifact.accessSetting,
+        ),
+        ...managementGuardStatements(
+          command,
+          artifactActionKinds.changeAccess,
+          command.expectedCurrentVersionId,
+          "a.deleted_at IS NULL AND a.owner_principal_id = ?",
+          [command.ownerPrincipalId],
+        ),
+      ], () => artifactState(
+          command.projectId,
+          command.artifactId,
+          command.expectedCurrentVersionId,
+          false,
+          artifact.accessSetting,
+        ));
+    },
+    changeReviewMode: async (command: ChangeArtifactReviewMode) => {
+      const replay = await managementReplay(command, artifactActionKinds.changeReviewMode);
+      if (replay !== null) return replay;
+      const artifact = await readArtifact(command.projectId, command.artifactId);
+      assertCurrent(artifact, command.expectedCurrentVersionId);
+      return applyManagementMutation(command, artifactActionKinds.changeReviewMode, [
+        database.prepare(`
+          UPDATE artifacts SET review_mode = ?
+          WHERE project_id = ? AND id = ? AND current_version_id = ? AND deleted_at IS NULL
+        `).bind(
+          command.reviewMode,
+          command.projectId,
+          command.artifactId,
+          command.expectedCurrentVersionId,
+        ),
+        actionStatement(command, command.expectedCurrentVersionId, artifactActionKinds.changeReviewMode),
+        idempotencyStatement(
+          command,
+          command.expectedCurrentVersionId,
+          artifactActionKinds.changeReviewMode,
+          artifact.accessSetting,
+        ),
+        ...managementGuardStatements(
+          command,
+          artifactActionKinds.changeReviewMode,
+          command.expectedCurrentVersionId,
+          "a.deleted_at IS NULL AND a.review_mode = ?",
+          [command.reviewMode],
+        ),
+      ], () => artifactState(
+          command.projectId,
+          command.artifactId,
+          command.expectedCurrentVersionId,
+          false,
+          artifact.accessSetting,
+          undefined,
+          command.reviewMode,
         ));
     },
     changeTags: async (command: ChangeArtifactTags) => {

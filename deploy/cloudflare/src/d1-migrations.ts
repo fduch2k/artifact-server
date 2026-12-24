@@ -8,13 +8,14 @@ import {defaultGitHistoryMaximumCopiedFiles} from
   "../../../src/git-history/git-history-capability.js";
 
 /** D1 schema revision required by the Cloudflare runtime. */
-export const requiredD1SchemaVersion = 11;
+export const requiredD1SchemaVersion = 13;
 
 /** SQL literal list of every action kind the ledger accepts. */
 const actionKindList = [
   "'publish'",
   "'restore'",
   "'change_access'",
+  "'change_review_mode'",
   "'change_tags'",
   "'delete'",
   "'comment_create'",
@@ -45,6 +46,7 @@ const schemaSql = `
     name TEXT NOT NULL,
     search_name TEXT NOT NULL,
     access_setting TEXT NOT NULL CHECK (access_setting IN ('account_required', 'public_link')),
+    review_mode TEXT NOT NULL DEFAULT 'annotate' CHECK (review_mode IN ('annotate', 'interact')),
     current_version_id TEXT,
     created_at TEXT NOT NULL,
     deleted_at TEXT
@@ -86,9 +88,10 @@ const schemaSql = `
     input_digest TEXT NOT NULL,
     artifact_id TEXT NOT NULL REFERENCES artifacts(id),
     version_id TEXT NOT NULL REFERENCES versions(id),
-    operation TEXT NOT NULL CHECK (operation IN ('publish', 'restore', 'change_access', 'change_tags', 'delete')),
+    operation TEXT NOT NULL CHECK (operation IN ('publish', 'restore', 'change_access', 'change_review_mode', 'change_tags', 'delete')),
     access_setting TEXT CHECK (access_setting IS NULL OR access_setting IN ('account_required', 'public_link')),
     tags_json TEXT,
+    review_mode TEXT NOT NULL DEFAULT 'annotate' CHECK (review_mode IN ('annotate', 'interact')),
     created_at TEXT NOT NULL,
     PRIMARY KEY (project_id, idempotency_key)
   );
@@ -115,7 +118,8 @@ const schemaSql = `
     routing_mode TEXT NOT NULL CHECK (routing_mode IN ('static', 'spa')),
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
-    committed_version_id TEXT REFERENCES versions(id)
+    committed_version_id TEXT REFERENCES versions(id),
+    grant_digest TEXT
   );
 
   CREATE TABLE IF NOT EXISTS staged_upload_files (
@@ -617,6 +621,10 @@ export async function migrateD1(
     await addGitHistoryMirrorColumnsIfMissing(database);
     await widenRegisteredAgentsIfNeeded(database);
     await addArtifactSearchNameIfMissing(database);
+    await addStagedUploadGrantIfMissing(database);
+    // Review mode rebuilds idempotency_records and carries over a restricted
+    // flag that is already there; the owner migration adds what is missing.
+    await addArtifactReviewModeIfMissing(database);
     await addArtifactOwnerIfMissing(database);
     await addArtifactGrantsIfMissing(database);
   }
@@ -638,6 +646,21 @@ export async function migrateD1(
       new Date(0).toISOString(),
     ),
   ]);
+}
+
+/** Give staged uploads a nullable grant digest; older uploads keep none. */
+async function addStagedUploadGrantIfMissing(database: D1Database): Promise<void> {
+  const columns = await database.prepare("PRAGMA table_info(staged_uploads)")
+    .all<{name: string}>();
+  if (columns.results.some((column) => column.name === "grant_digest")) return;
+  await database.prepare(
+    "ALTER TABLE staged_uploads ADD COLUMN grant_digest TEXT",
+  ).run();
+}
+
+/** The saved restricted flag on retry snapshots, added after the table exists. */
+function idempotencyRestrictedColumnSql(table: string): string {
+  return `ALTER TABLE ${table} ADD COLUMN restricted INTEGER NOT NULL DEFAULT 0 CHECK (restricted IN (0, 1))`;
 }
 
 function hasColumn(
@@ -672,7 +695,7 @@ async function addArtifactOwnerIfMissing(database: D1Database): Promise<void> {
   }
   if (!hasColumn(idempotencyColumns, "restricted")) {
     statements.push(database.prepare(
-      "ALTER TABLE idempotency_records ADD COLUMN restricted INTEGER NOT NULL DEFAULT 0 CHECK (restricted IN (0, 1))",
+      idempotencyRestrictedColumnSql("idempotency_records"),
     ));
   }
   statements.push(
@@ -852,4 +875,74 @@ async function widenRegisteredAgentsIfNeeded(
     widenRegisteredAgentsStatements.map((statement) =>
       database.prepare(statement)),
   );
+}
+
+/**
+ * Upgrade saved artifact defaults and retry snapshots in one atomic batch.
+ *
+ * The rebuild copies `idempotency_records` through a fixed column list. A
+ * database that recorded the restricted flag before it gained review modes
+ * (the owner change was first deployed as D1 revision 10, before the
+ * review-mode revision existed) keeps that column and its values: dropping it
+ * would turn every saved restricted replay into a signed-in-members one, and
+ * the owner migration would then add the column back with every flag at 0.
+ */
+async function addArtifactReviewModeIfMissing(database: D1Database): Promise<void> {
+  const artifactColumns = await database.prepare("PRAGMA table_info(artifacts)").all<{name: string}>();
+  const idempotencyColumns = await database.prepare("PRAGMA table_info(idempotency_records)").all<{name: string}>();
+  const hasArtifactMode = hasColumn(artifactColumns, "review_mode");
+  const hasSavedMode = hasColumn(idempotencyColumns, "review_mode");
+  if (hasArtifactMode && hasSavedMode) return;
+  const savedMode = hasSavedMode ? "review_mode" : "'annotate'";
+  // Added the same way the owner migration adds it, so the rebuilt table's
+  // schema matches a database that never went through this rebuild.
+  const savedRestriction = hasColumn(idempotencyColumns, "restricted")
+    ? {
+      add: [idempotencyRestrictedColumnSql("idempotency_records_review_mode")],
+      column: ", restricted",
+    }
+    : {add: [], column: ""};
+  const statements = [
+    ...(hasArtifactMode ? [] : ["ALTER TABLE artifacts ADD COLUMN review_mode TEXT NOT NULL DEFAULT 'annotate' CHECK (review_mode IN ('annotate', 'interact'))"]),
+    `CREATE TABLE idempotency_records_review_mode (
+      project_id TEXT NOT NULL REFERENCES projects(id),
+      idempotency_key TEXT NOT NULL,
+      input_digest TEXT NOT NULL,
+      artifact_id TEXT NOT NULL REFERENCES artifacts(id),
+      version_id TEXT NOT NULL REFERENCES versions(id),
+      operation TEXT NOT NULL CHECK (operation IN ('publish', 'restore', 'change_access', 'change_review_mode', 'change_tags', 'delete')),
+      access_setting TEXT CHECK (access_setting IS NULL OR access_setting IN ('account_required', 'public_link')),
+      tags_json TEXT,
+      review_mode TEXT NOT NULL DEFAULT 'annotate' CHECK (review_mode IN ('annotate', 'interact')),
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, idempotency_key)
+    )`,
+    ...savedRestriction.add,
+    `INSERT INTO idempotency_records_review_mode (
+        project_id, idempotency_key, input_digest, artifact_id, version_id,
+        operation, access_setting, tags_json, review_mode, created_at${savedRestriction.column}
+      )
+      SELECT project_id, idempotency_key, input_digest, artifact_id, version_id,
+        operation, access_setting, tags_json, ${savedMode}, created_at${savedRestriction.column}
+      FROM idempotency_records`,
+    "DROP TABLE idempotency_records",
+    "ALTER TABLE idempotency_records_review_mode RENAME TO idempotency_records",
+    `CREATE TABLE actions_review_mode (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id),
+      artifact_id TEXT NOT NULL REFERENCES artifacts(id),
+      version_id TEXT NOT NULL REFERENCES versions(id),
+      action TEXT NOT NULL CHECK (action IN (${actionKindList})),
+      principal_id TEXT NOT NULL,
+      authorized_by_principal_id TEXT,
+      idempotency_key TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    )`,
+    `INSERT INTO actions_review_mode SELECT id, project_id, artifact_id, version_id,
+      action, principal_id, authorized_by_principal_id, idempotency_key, created_at FROM actions`,
+    "DROP TABLE actions",
+    "ALTER TABLE actions_review_mode RENAME TO actions",
+    "CREATE INDEX actions_artifact_created ON actions(project_id, artifact_id, created_at DESC, id DESC)",
+  ];
+  await database.batch(statements.map((statement) => database.prepare(statement)));
 }

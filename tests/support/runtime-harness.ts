@@ -26,6 +26,7 @@ import type {
   McpOAuthResourceConfiguration,
 } from "../../src/http/create-http-app.js";
 import type {Clock} from "../../src/core/ports.js";
+import type {GroupRolePolicy} from "../../src/core/group-role-policy.js";
 import type {
   ExternalIdentityAdmissionPolicy,
   PersonalApiKeyPolicy,
@@ -102,6 +103,7 @@ export async function startTestServer(
     readonly gitHistory?: NodeGitHistoryConfiguration;
     readonly gitHistoryHealthProbe?: GitHistoryProviderHealthProbe;
     readonly gitHistoryProvider?: GitHistoryProvider;
+    readonly groupRolePolicy?: GroupRolePolicy;
     readonly hostname?: string;
     readonly interactiveIdentityProvider?: InteractiveIdentityProvider;
     readonly linkedFiles?: "off" | "on";
@@ -112,6 +114,7 @@ export async function startTestServer(
     readonly personalApiKeyPolicy?: PersonalApiKeyPolicy;
     readonly agentSkillSource?: string;
     readonly port?: number;
+    readonly sessionLifetimeMilliseconds?: number;
     readonly slidingSessionPolicy?: SlidingSessionPolicy;
     readonly webAssetsRoot?: string;
   } = {},
@@ -176,6 +179,12 @@ export async function startTestServer(
   if (options.gitHistory !== undefined) {
     config = {...config, gitHistory: options.gitHistory};
   }
+  if (options.sessionLifetimeMilliseconds !== undefined) {
+    config = {
+      ...config,
+      sessionLifetimeMilliseconds: options.sessionLifetimeMilliseconds,
+    };
+  }
   if (options.gitHistoryHealthProbe !== undefined) {
     config = {
       ...config,
@@ -184,6 +193,9 @@ export async function startTestServer(
   }
   if (options.gitHistoryProvider !== undefined) {
     config = {...config, gitHistoryProvider: options.gitHistoryProvider};
+  }
+  if (options.groupRolePolicy !== undefined) {
+    config = {...config, groupRolePolicy: options.groupRolePolicy};
   }
   if (options.hostname !== undefined) {
     config = {...config, hostname: options.hostname};

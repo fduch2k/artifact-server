@@ -153,11 +153,11 @@ without the session it needs is sent through sign-in rather than shown an
 error, and returns to the same link. An exact-version address goes through
 the application origin, which issues a bootstrap for that version once the
 viewer is signed in. Programs and embedded resources still receive a 401
-([ADR 0035](decisions/0035-private-links-sign-in.md)).
+([ADR 0135](decisions/0135-private-links-sign-in.md)).
 A browser whose sign-in this installation refuses, or whose link names an
 artifact the viewer cannot see, gets a short page saying what to do rather
 than a JSON error; a restricted artifact's page is the same as a missing
-one's ([ADR 0043](decisions/0043-browser-failure-pages.md)).
+one's ([ADR 0143](decisions/0143-browser-failure-pages.md)).
 
 Private responses are not stored in a shared CDN cache in the first release. The current public version may use immutable CDN caching.
 
@@ -192,7 +192,9 @@ The three access settings control reading:
 
 1. **Account required:** every admitted member of this standalone installation may read the artifact. This is the default.
 2. **Public link:** no account is required. Anyone who can reach the server and has the link may read it.
-3. **Restricted:** only the artifact's owner, the person who created it, and the installation's administrators can find, read, or manage it. The owner or an administrator may share it with named active members, who can then find, read, and comment on it but not change it. Other members and service principals see it nowhere, and a direct request answers as if it did not exist. Only the owner or an administrator can switch an artifact to or from restricted or choose who it is shared with; the switch, and removing a member, end other people's open content sessions at once. See [decision 0030](decisions/0030-artifact-owner-and-restricted-access.md) and [decision 0031](decisions/0031-restricted-artifacts-shared-with-members.md).
+3. **Restricted:** only the artifact's owner, the person who created it, and the installation's administrators can find, read, or manage it. The owner or an administrator may share it with named active members, who can then find, read, and comment on it but not change it. Other members and service principals see it nowhere, and every request answers exactly as for an artifact that does not exist. Only the owner or an administrator can switch an artifact to or from restricted or choose who it is shared with. The switch, and removing a member, end other people's open content sessions at once, and every later content read re-checks who holds the session. A restricted artifact never has a public link and is never copied to Git history; restricting one that was copied deletes the copy. When an owner is deactivated the artifact stays restricted, and an administrator can hand it to another active member. See [decision 0035](decisions/0035-artifact-owner-and-restricted-access.md) and [decision 0131](decisions/0131-restricted-artifacts-shared-with-members.md).
+
+The installation is the trust boundary for every artifact except a restricted one, whose boundary is its owner, the members it is shared with, and the administrators. Every artifact read passes one application-layer visibility gate, so a surface added later cannot show a restricted artifact by default.
 
 A public link removes sign-in. It does not open a firewall, create a tunnel, or put a private server on the internet. An administrator can disable public links for the installation.
 
@@ -212,7 +214,7 @@ The mutation policy is separate from the read settings. A restricted artifact na
 | Change account required/public link | Yes | Only with management capability |
 | Delete the artifact | Yes | Only with management capability |
 
-An interactive agent acts as the signed-in person. An API key belongs to one named user or service principal, one installation, an expiry and revoke state, and explicit capabilities. Rotating a key replaces its credential record and secret without changing that principal or the administrator who authorized it. A key with artifact access can use any project in that installation; projects do not add a second access-control list. Every mutation records the effective principal and, when present, the human who authorized the agent connection. A key bound to a member may hold `artifact:publish:own` and `artifact:manage:own`, which change only artifacts that member owns; when the operator opts in, members issue such personal keys themselves from their browser session ([ADR 0032](decisions/0032-personal-api-keys-and-owner-scoped-capabilities.md)). A key bound to a member that holds `agent:connect` registers that member's own agent ([ADR 0033](decisions/0033-member-keys-connect-agents.md)).
+An interactive agent acts as the signed-in person. An API key belongs to one named user or service principal, one installation, an expiry and revoke state, and explicit capabilities. Rotating a key replaces its credential record and secret without changing that principal or the administrator who authorized it. A key with artifact access can use any project in that installation; projects do not add a second access-control list. Every mutation records the effective principal and, when present, the human who authorized the agent connection. A key bound to a member may hold `artifact:publish:own` and `artifact:manage:own`, which change only artifacts that member owns; when the operator opts in, members issue such personal keys themselves from their browser session ([ADR 0132](decisions/0132-personal-api-keys-and-owner-scoped-capabilities.md)). A key bound to a member that holds `agent:connect` registers that member's own agent ([ADR 0133](decisions/0133-member-keys-connect-agents.md)).
 
 ## Versions, comparisons, and optional Git handoff
 
@@ -347,7 +349,7 @@ The detailed MCP wire and authorization contract is in [Artifact Server MCP base
 | Local, single user | Install Artifact Server and run `artifactserver connect`. There is no browser sign-in, visible token, copied key, Docker requirement, or startup-log step. |
 | Hosted or team server with compatible MCP OAuth | Add or select the server's `/mcp` address, sign in and approve in the browser, then return to the AI client. The client renews authorization automatically until it is revoked or disconnected. |
 | Private-network team server with compatible MCP OAuth | Connect to the required company network or VPN, then use the same server-address and browser-sign-in flow. Signing in does not change network access. |
-| Self-hosted server without compatible MCP OAuth | An administrator creates a scoped API key in the administration interface or administrator CLI, or, where the operator opts in, the developer issues a personal API key from Settings that reaches only their own artifacts ([ADR 0032](decisions/0032-personal-api-keys-and-owner-scoped-capabilities.md)). The developer enters it once through the AI client's secret input. Keys never come from startup logs. |
+| Self-hosted server without compatible MCP OAuth | An administrator creates a scoped API key in the administration interface or administrator CLI, or, where the operator opts in, the developer issues a personal API key from Settings that reaches only their own artifacts ([ADR 0132](decisions/0132-personal-api-keys-and-owner-scoped-capabilities.md)). The developer enters it once through the AI client's secret input. Keys never come from startup logs. |
 | CI, scripts, or unattended agents | An administrator creates a scoped service API key and stores it in the deployment's secret manager. No browser is involved. |
 
 `artifactserver connect` registers the local `artifactserver mcp` stdio bridge
@@ -363,7 +365,7 @@ Account-required artifact links use normal Artifact Server browser sign-in.
 Public artifact links require no sign-in. MCP credentials never become browser
 cookies. A browser session lasts 12 hours from sign-in unless the operator makes
 sessions sliding, so that use keeps them alive
-([ADR 0034](decisions/0034-sliding-browser-sessions.md)).
+([ADR 0134](decisions/0134-sliding-browser-sessions.md)).
 
 `artifact_get` returns the exact full-screen Review URL for the current version.
 `artifact_open` returns that Review URL and the raw immutable content URL for the
@@ -387,6 +389,7 @@ artifact_create_upload
 artifact_commit_upload
 artifact_set_visibility
 artifact_set_tags
+artifact_set_review_mode
 artifact_version_list
 artifact_diff
 artifact_restore_version

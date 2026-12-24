@@ -1,379 +1,255 @@
 import {useEffect, useState} from "react";
 
-import {
-  api,
-  type InstallationMember,
-  type IssuedApiKey,
-  type ManagedApiKey,
-  type PrincipalCapability,
-} from "@/api/client";
-import { ErrorPanel, PageHeader, StatePanel, StatusBadge } from "@/components/product";
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { formatTimestamp } from "@/lib/presentation";
+import {api, type InstallationMember, type IssuedApiKey, type ManagedApiKey} from "@/api/client";
+import {ErrorPanel, PageHeader, StatePanel} from "@/components/product";
+import {Button} from "@/components/ui/button";
+import {Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle} from "@/components/ui/dialog";
+import {errorMessage, formatTimestamp} from "@/lib/presentation";
+import {IssueKey, KeySummary, type KeyDraft} from "./settings-key-issue.tsx";
+import {KeySecret} from "./settings-key-secret.tsx";
+import {IssuePersonalKey} from "./settings-personal-api-keys.tsx";
 
-const capabilities: readonly {
-  readonly description: string;
-  readonly label: string;
-  readonly value: PrincipalCapability;
-}[] = [
-  { description: "List and read artifact metadata.", label: "Read artifacts", value: "artifact:read" },
-  { description: "Create new artifacts.", label: "Create artifacts", value: "artifact:create" },
-  { description: "Publish new immutable versions.", label: "Publish versions", value: "artifact:publish:any" },
-  { description: "Restore, change tags and access, or tombstone.", label: "Manage artifacts", value: "artifact:manage:any" },
-  { description: "Publish new versions of the owner's artifacts only. Member keys only.", label: "Publish own versions", value: "artifact:publish:own" },
-  { description: "Restore, tag, change access of, or delete the owner's artifacts only. Member keys only.", label: "Manage own artifacts", value: "artifact:manage:own" },
-  { description: "Open account-required artifact content.", label: "Issue content sessions", value: "content-session:issue" },
-  { description: "Create, rename, archive, and unarchive projects.", label: "Manage projects", value: "project:manage" },
-  { description: "Register a coding agent and claim dispatched annotations.", label: "Connect agents", value: "agent:connect" },
-  { description: "Send review threads to agents and cancel only its own sends. A member key acts as that member and reaches what the member can read.", label: "Send to agents", value: "agent:dispatch" },
-  { description: "Read, reply to, and resolve review comments.", label: "Manage comments", value: "comment:write" },
-];
+type KeyAction =
+  | {readonly kind: "issue"}
+  | {readonly kind: "rotate" | "revoke"; readonly key: ManagedApiKey};
 
-/** Format one instant as the browser's local wall-clock minute value. */
-export function formatDatetimeLocalMinimum(now: Date): string {
-  const localMilliseconds = now.getTime() - now.getTimezoneOffset() * 60_000;
-  return new Date(localMilliseconds).toISOString().slice(0, 16);
+/** The signed-in member's own keys. The lifetime is null while issuance stays with administrators. */
+interface PersonalKeys {
+  readonly maxLifetimeDays: number | null;
 }
 
-/** Administrator-only managed API key issuance and lifecycle surface. */
-export function ApiKeysScreen() {
-  const [apiKeys, setApiKeys] = useState<readonly ManagedApiKey[]>([]);
+function keyOwner(key: ManagedApiKey, members: readonly InstallationMember[], personal: boolean) {
+  if (key.principalKind === "service") return "Service principal";
+  const selfIssued = key.authorizedByPrincipalId === key.principalId;
+  if (personal) return selfIssued ? "You" : "You · issued by an administrator";
+  const owner = members.find((member) => member.id === key.principalId);
+  if (owner === undefined) return key.principalId;
+  const status = owner.status === "inactive" ? " · inactive" : "";
+  return `${owner.displayName} · ${owner.email}${status}${selfIssued ? " · personal key" : ""}`;
+}
+
+/**
+ * Every key in the installation for an administrator, or the keys that act as
+ * the signed-in member. Only the administrator's list loads the roster.
+ */
+export function ApiKeysScreen({personal = null}: {readonly personal?: PersonalKeys | null}) {
+  const own = personal !== null;
+  const mayIssue = personal === null || personal.maxLifetimeDays !== null;
+  const [keys, setKeys] = useState<readonly ManagedApiKey[]>([]);
   const [members, setMembers] = useState<readonly InstallationMember[]>([]);
-  const [issued, setIssued] = useState<IssuedApiKey | null>(null);
-  const [issueOpen, setIssueOpen] = useState(false);
+  const [action, setAction] = useState<KeyAction | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [loading, setLoading] = useState(true);
-  const [pending, setPending] = useState(false);
-  const [name, setName] = useState("");
-  const [expiration, setExpiration] = useState("");
-  const [memberId, setMemberId] = useState("");
-  const [selectedCapabilities, setSelectedCapabilities] = useState<
-    readonly PrincipalCapability[]
-  >([]);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [now, setNow] = useState(Date.now);
 
   const load = async () => {
     setLoading(true);
     setError(null);
     try {
-      const [loadedKeys, loadedMembers] = await Promise.all([
-        api.apiKeys(),
-        api.members(),
+      const [listed, people] = await Promise.all([
+        own ? api.personalApiKeys() : api.apiKeys(),
+        own ? Promise.resolve([]) : api.members().then((roster) => roster.members),
       ]);
-      setApiKeys(loadedKeys);
-      setMembers(loadedMembers);
+      setKeys(listed);
+      setMembers(people);
     } catch (caught) {
       setError(caught instanceof Error ? caught : new Error("API key list failed."));
     } finally {
       setLoading(false);
     }
   };
-
   useEffect(() => {
     void load();
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
   }, []);
 
-  const toggleCapability = (capability: PrincipalCapability, checked: boolean) => {
-    setSelectedCapabilities((current) => checked
-      ? [...current, capability]
-      : current.filter((candidate) => candidate !== capability));
+  const open = (next: KeyAction) => {
+    setNotice(null);
+    setAction(next);
   };
-
-  const issue = async () => {
-    setPending(true);
-    setError(null);
-    try {
-      const expirationDate = new Date(expiration);
-      const result = await api.issueApiKey(
-        name,
-        expirationDate.toISOString(),
-        selectedCapabilities,
-        memberId === "" ? undefined : memberId,
-      );
-      setIssueOpen(false);
-      setIssued(result);
-      setName("");
-      setExpiration("");
-      setMemberId("");
-      setSelectedCapabilities([]);
-      await load();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught : new Error("API key issuance failed."));
-    } finally {
-      setPending(false);
-    }
+  const close = (result?: ManagedApiKey) => {
+    setAction(null);
+    if (result === undefined) return;
+    // The server returns the replacement and its old ID. Never copy the token into the list.
+    setKeys((current) => result.revokedAt === null
+      ? [result, ...current.filter((item) => item.id !== result.id)]
+      : current.map((item) => item.id === result.id ? result : item));
+    const change = result.revokedAt !== null ? "Revoked" : result.rotatedFromId === null ? "Issued" : "Rotated";
+    setNotice(`${change} ${result.name}.`);
+    window.requestAnimationFrame(() => document.getElementById(`key-${result.id}`)?.focus());
   };
-
-  const rotate = async (keyId: string) => {
-    setPending(true);
-    setError(null);
-    try {
-      setIssued(await api.rotateApiKey(keyId));
-      await load();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught : new Error("API key rotation failed."));
-    } finally {
-      setPending(false);
-    }
-  };
-
-  const revoke = async (keyId: string) => {
-    setPending(true);
-    setError(null);
-    try {
-      await api.revokeApiKey(keyId);
-      await load();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught : new Error("API key revocation failed."));
-    } finally {
-      setPending(false);
-    }
-  };
-
+  const replaced = new Set(keys.map((key) => key.rotatedFromId));
   return (
-    <div className="flex flex-col gap-8">
+    <div className="flex flex-col gap-6">
       <PageHeader
-        actions={(
-          <Dialog onOpenChange={setIssueOpen} open={issueOpen}>
-            <DialogTrigger render={<Button type="button" />}>Issue API key</DialogTrigger>
-            <DialogContent className="sm:max-w-xl">
-              <DialogHeader>
-                <DialogTitle>Issue API key</DialogTitle>
-                <DialogDescription>
-                  The secret appears once. Give the key only the capabilities it needs and choose
-                  a future expiration.
-                </DialogDescription>
-              </DialogHeader>
-              <div className="grid max-h-[60svh] gap-5 overflow-y-auto pr-1">
-                <div className="grid gap-2">
-                  <Label htmlFor="api-key-name">Name</Label>
-                  <Input
-                    id="api-key-name"
-                    maxLength={200}
-                    onChange={(event) => setName(event.currentTarget.value)}
-                    value={name}
-                  />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="api-key-expiration">Expires at</Label>
-                  <Input
-                    id="api-key-expiration"
-                    min={formatDatetimeLocalMinimum(new Date())}
-                    onChange={(event) => setExpiration(event.currentTarget.value)}
-                    type="datetime-local"
-                    value={expiration}
-                  />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="api-key-owner">Owner</Label>
-                  <NativeSelect
-                    className="w-full"
-                    id="api-key-owner"
-                    onChange={(event) => setMemberId(event.currentTarget.value)}
-                    value={memberId}
-                  >
-                    <NativeSelectOption value="">Service principal</NativeSelectOption>
-                    {members.filter((member) => member.status === "active").map((member) => (
-                      <NativeSelectOption key={member.id} value={member.id}>
-                        {member.displayName} · {member.email}
-                      </NativeSelectOption>
-                    ))}
-                  </NativeSelect>
-                </div>
-                <fieldset className="grid gap-3">
-                  <legend className="text-sm font-medium">Capabilities</legend>
-                  {capabilities.map((capability) => {
-                    const checked = selectedCapabilities.includes(capability.value);
-                    return (
-                      <label
-                        className="group/field grid cursor-pointer grid-cols-[auto_1fr] gap-x-3 border p-3"
-                        key={capability.value}
-                      >
-                        <Checkbox
-                          checked={checked}
-                          onCheckedChange={(next) => toggleCapability(capability.value, next)}
-                        />
-                        <span>
-                          <span className="block text-sm font-medium">{capability.label}</span>
-                          <span className="mt-1 block text-xs leading-5 text-muted-foreground">
-                            {capability.description}
-                          </span>
-                        </span>
-                      </label>
-                    );
-                  })}
-                </fieldset>
-              </div>
-              <DialogFooter>
-                <Button
-                  disabled={pending
-                    || name.trim() === ""
-                    || expiration === ""
-                    || selectedCapabilities.length === 0}
-                  onClick={() => void issue()}
-                  type="button"
-                >
-                  {pending ? "Issuing…" : "Issue API key"}
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-        )}
-        description="Managed API keys have explicit capabilities, a required expiration, and revocation. Secrets are never shown again."
-        eyebrow="Administration"
-        title="API keys"
+        actions={mayIssue ? (
+          <Button disabled={loading || error !== null} onClick={() => open({kind: "issue"})} type="button">
+            {own ? "Issue personal key" : "Issue API key"}
+          </Button>
+        ) : null}
+        description={own
+          ? "Keys that act as you, for agents and the command line. Revoking one stops it at once; leaving the team revokes them all."
+          : "Give a member or service access until a chosen date. Each new secret appears once."}
+        {...(own ? {eyebrow: "Your account"} : {})}
+        title={own ? "Personal API keys" : "API keys"}
       />
-
-      <SecretDialog issued={issued} onDiscard={() => setIssued(null)} />
+      {action === null ? null : (
+        <KeyDialog action={action} members={members} onClose={close} personal={personal} />
+      )}
+      {notice === null ? null : <p role="status">{notice}</p>}
       {error === null ? null : <ErrorPanel error={error} onRetry={() => void load()} />}
-      {loading && apiKeys.length === 0
-        ? (
-          <StatePanel description="Loading managed API keys." title="Loading API keys" />
-        )
-        : apiKeys.length === 0
-          ? (
-            <StatePanel
-              description="Issue a scoped key for automation or a compatible self-hosted MCP client."
-              title="No managed API keys"
-            />
-          )
-          : (
-            <div className="grid border">
-              {apiKeys.map((apiKey) => (
-                <article className="grid gap-4 border-b p-5 last:border-b-0 lg:grid-cols-[1fr_1.5fr_auto]" key={apiKey.id}>
-                  <div>
-                    <div className="flex flex-wrap items-center gap-3">
-                      <h2 className="font-heading font-semibold">{apiKey.name}</h2>
-                      <StatusBadge tone={apiKey.revokedAt === null ? "primary" : "danger"}>
-                        {apiKey.revokedAt === null ? "Active" : "Revoked"}
-                      </StatusBadge>
-                      {apiKey.authorizedByPrincipalId === apiKey.principalId
-                        ? <StatusBadge>Personal</StatusBadge>
-                        : null}
-                    </div>
-                    <p className="mt-2 font-mono text-xs break-all text-muted-foreground">
-                      {apiKey.prefix}
-                    </p>
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      Expires {formatTimestamp(apiKey.expiresAt)}
-                      {apiKey.principalKind === "human" ? ` · Acts as ${memberLabel(members, apiKey.principalId)}` : null}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap content-start gap-x-3 gap-y-2">
-                    {apiKey.capabilities.map((capability) => (
-                      <StatusBadge key={capability}>{capability}</StatusBadge>
-                    ))}
-                  </div>
-                  {apiKey.revokedAt === null
-                    ? (
-                      <div className="flex gap-2 lg:justify-end">
-                        <Button
-                          disabled={pending}
-                          onClick={() => void rotate(apiKey.id)}
-                          size="xs"
-                          type="button"
-                          variant="outline"
-                        >
-                          Rotate
-                        </Button>
-                        <Dialog>
-                          <DialogTrigger render={<Button size="xs" type="button" variant="ghost" />}>
-                            Revoke
-                          </DialogTrigger>
-                          <DialogContent>
-                            <DialogHeader>
-                              <DialogTitle>Revoke API key</DialogTitle>
-                              <DialogDescription>
-                                Requests using {apiKey.name} will stop immediately. Revocation does
-                                not remove prior action attribution.
-                              </DialogDescription>
-                            </DialogHeader>
-                            <DialogFooter>
-                              <Button
-                                disabled={pending}
-                                onClick={() => void revoke(apiKey.id)}
-                                type="button"
-                                variant="destructive"
-                              >
-                                {pending ? "Revoking…" : "Revoke API key"}
-                              </Button>
-                            </DialogFooter>
-                          </DialogContent>
-                        </Dialog>
-                      </div>
-                    )
-                    : null}
-                </article>
-              ))}
-            </div>
-          )}
+      {loading ? <p role="status">Loading API keys…</p> : null}
+      {mayIssue ? null : (
+        <StatePanel
+          description="This Artifact Server keeps key issuance with administrators. Ask one for a key bound to you."
+          title="Self-service keys are off"
+        />
+      )}
+      {error === null && !loading && keys.length === 0 ? (
+        <StatePanel
+          description={own
+            ? "No key acts as you yet."
+            : "Create a key for a member or a service that needs access to this installation."}
+          title={own ? "No personal API keys" : "No managed API keys"}
+        />
+      ) : null}
+      <div className="as-key-list">
+        {keys.map((key) => {
+          const revoked = key.revokedAt !== null || replaced.has(key.id);
+          const expired = new Date(key.expiresAt).getTime() <= now;
+          return (
+            <article className="as-key-record" id={`key-${key.id}`} key={key.id} tabIndex={-1}>
+              <div>
+                <h2><bdi>{key.name}</bdi></h2>
+                <p className="as-key-prefix" dir="ltr">{key.prefix}…</p>
+                <p>Owner · <bdi>{keyOwner(key, members, own)}</bdi></p>
+              </div>
+              <div>
+                <p className="as-key-record__state">
+                  <strong>{revoked ? "Revoked" : expired ? "Expired" : "Active"}</strong>
+                  {revoked && key.revokedAt !== null
+                    ? <time dateTime={key.revokedAt}>{formatTimestamp(key.revokedAt)}</time>
+                    : revoked ? "Replaced by rotation" : (
+                      <time dateTime={key.expiresAt}>{expired ? "" : "Expires "}{formatTimestamp(key.expiresAt)}</time>
+                    )}
+                </p>
+                <ul aria-label="Permissions">
+                  {key.capabilities.map((capability) => <li key={capability}>{capability}</li>)}
+                </ul>
+              </div>
+              {revoked || expired ? null : (
+                <div className="as-key-record__actions">
+                  <Button onClick={() => open({kind: "rotate", key})} type="button" variant="outline">Rotate</Button>
+                  <Button onClick={() => open({kind: "revoke", key})} type="button" variant="ghost">Revoke</Button>
+                </div>
+              )}
+            </article>
+          );
+        })}
+      </div>
     </div>
   );
 }
 
-function memberLabel(
-  members: readonly InstallationMember[],
-  memberId: string,
-): string {
-  return members.find((member) => member.id === memberId)?.email ?? "a former member";
-}
-
-/** Show a newly issued secret exactly once. */
-export function SecretDialog({
-  issued,
-  onDiscard,
-}: {
-  readonly issued: IssuedApiKey | null;
-  readonly onDiscard: () => void;
+function KeyDialog({action, members, onClose, personal}: {
+  readonly action: KeyAction;
+  readonly members: readonly InstallationMember[];
+  readonly onClose: (result?: ManagedApiKey) => void;
+  readonly personal: PersonalKeys | null;
 }) {
-  const [copied, setCopied] = useState(false);
-  if (issued === null) return null;
+  const [issued, setIssued] = useState<IssuedApiKey | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState(false);
+
+  const submit = async (draft?: KeyDraft) => {
+    if (pending || issued !== null) return;
+    setPending(true);
+    setError(null);
+    try {
+      if (action.kind === "revoke") {
+        onClose(await (personal === null
+          ? api.revokeApiKey(action.key.id)
+          : api.revokePersonalApiKey(action.key.id)));
+      } else if (action.kind === "rotate") {
+        setIssued(await api.rotateApiKey(action.key.id));
+      } else if (draft !== undefined) {
+        setIssued(await (personal === null
+          ? api.issueApiKey(draft.name, draft.expiresAt, draft.capabilities, draft.memberId)
+          : api.issuePersonalApiKey(draft.name, draft.expiresAt, draft.capabilities)));
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? errorMessage(caught) : "Couldn’t update this key.");
+    } finally {
+      setPending(false);
+    }
+  };
   return (
     <Dialog
-      onOpenChange={(open) => {
-        if (!open) {
-          setCopied(false);
-          onDiscard();
+      onOpenChange={(next, details) => {
+        if (next) return;
+        if (pending || issued !== null) {
+          details.cancel();
+          if (issued !== null) setWarning(true);
+          return;
         }
+        onClose();
       }}
       open
     >
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Copy API key now</DialogTitle>
-          <DialogDescription>
-            This secret is displayed once. Store it in the intended client's secret input or a
-            deployment secret manager. Artifact Server cannot show it again.
-          </DialogDescription>
-        </DialogHeader>
-        <code className="max-h-32 overflow-auto border bg-muted p-3 font-mono text-xs break-all">
-          {issued.token}
-        </code>
-        <DialogFooter>
-          <Button
-            onClick={() => {
-              void navigator.clipboard.writeText(issued.token).then(() => setCopied(true));
-            }}
-            type="button"
-          >
-            {copied ? "Copied" : "Copy API key"}
-          </Button>
-          <Button onClick={onDiscard} type="button" variant="outline">
-            I stored it
-          </Button>
-        </DialogFooter>
+      <DialogContent
+        className="as-management-dialog as-key-dialog"
+        data-mode={issued === null ? action.kind : "secret"}
+        showCloseButton={!pending}
+      >
+        {issued !== null ? (
+          <KeySecret issued={issued} onClose={() => onClose(issued.apiKey)} warning={warning} />
+        ) : action.kind === "issue" && personal !== null && personal.maxLifetimeDays !== null ? (
+          <IssuePersonalKey
+            error={error}
+            maxLifetimeDays={personal.maxLifetimeDays}
+            onSubmit={(draft) => void submit(draft)}
+            pending={pending}
+          />
+        ) : action.kind === "issue" ? (
+          <IssueKey
+            error={error}
+            members={members}
+            onEdit={() => setError(null)}
+            onSubmit={(draft) => void submit(draft)}
+            pending={pending}
+          />
+        ) : (
+          <>
+            <DialogHeader>
+              <DialogTitle>{action.kind === "rotate" ? "Rotate API key" : "Revoke API key"}</DialogTitle>
+              <DialogDescription>
+                {action.kind === "rotate"
+                  ? "The current secret will stop working immediately. Update every client with the replacement. The owner, permissions and expiry stay the same."
+                  : "Clients using this key will lose access immediately. Past actions will keep their attribution."}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="as-key-scroll">
+              <KeySummary {...action.key} owner={keyOwner(action.key, members, personal !== null)} />
+            </div>
+            <div className="grid min-w-0 gap-3">
+              {error === null ? null : <p className="text-sm text-destructive" role="alert">{error}</p>}
+              <DialogFooter>
+                <Button disabled={pending} onClick={() => onClose()} type="button" variant="outline">Cancel</Button>
+                <Button
+                  disabled={pending}
+                  onClick={() => void submit()}
+                  type="button"
+                  variant={action.kind === "revoke" ? "destructive" : "default"}
+                >
+                  {pending ? "Saving…" : action.kind === "rotate" ? "Rotate API key" : "Revoke API key"}
+                </Button>
+              </DialogFooter>
+            </div>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );

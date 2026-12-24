@@ -126,6 +126,7 @@ import {
 import { defaultAgentSkillSource } from "../core/agent-skill.js";
 import type {PrincipalAttribution} from "../core/principal-attribution.js";
 import type { BlobStore } from "../core/ports.js";
+import { isUploadGrantToken } from "../core/upload-grant.js";
 import {
   disabledGitHistoryCapability,
   fixedGitHistoryCapabilityReader,
@@ -140,6 +141,7 @@ import {
   browserFailurePageResponse,
   browserFailurePages,
   prefersBrowserFailurePage,
+  selectAccountPrompt,
 } from "./browser-failure-page.js";
 import {isDocumentNavigation, permitsSpaEntryFallback} from "./spa-navigation.js";
 import {
@@ -210,6 +212,7 @@ const commitUploadSchema = z.object({
       accessSetting: accessSettingSchema.default(accessSettings.accountRequired),
       kind: z.literal("new_artifact"),
       name: z.string().min(1).max(200),
+      reviewMode: z.enum(["annotate", "interact"]).default("annotate"),
       tags: artifactTagsSchema,
     }).strict(),
     z.object({
@@ -224,6 +227,9 @@ const contentTokenSchema = z
   .min(16)
   .max(100)
   .regex(/^[A-Za-z0-9_-]+$/u);
+/** The only route an upload grant opens: one file of one staged upload. */
+const uploadFileRoutePattern = /^\/api\/v1\/uploads\/[^/]+\/files\/[^/]+$/u;
+
 const bearerSchema = z
   .string()
   .regex(/^Bearer [A-Za-z0-9._~-]+$/u)
@@ -256,12 +262,21 @@ const restoreVersionSchema = z.object({
 });
 const changeAccessSchema = z.object({
   accessSetting: accessSettingSchema,
+  expectedAccessSetting: accessSettingSchema.optional(),
   expectedCurrentVersionId: z.string().min(1).max(200),
+});
+const transferOwnershipSchema = z.object({
+  expectedCurrentVersionId: z.string().min(1).max(200),
+  ownerPrincipalId: z.string().trim().min(1).max(200),
 });
 const changeTagsSchema = z.object({
   expectedCurrentVersionId: z.string().min(1).max(200),
   tags: artifactTagsSchema,
 });
+const changeReviewModeSchema = z.object({
+  expectedCurrentVersionId: z.string().min(1).max(200),
+  reviewMode: z.enum(["annotate", "interact"]),
+}).strict();
 const comparisonQuerySchema = z.object({
   fromVersionId: z.string().min(1).max(200),
   toVersionId: z.string().min(1).max(200),
@@ -464,6 +479,7 @@ const localLoginQuerySchema = z.object({
   token: z.string().min(32).max(200),
 });
 const interactiveLoginQuerySchema = z.object({
+  prompt: z.literal(selectAccountPrompt).optional(),
   returnTo: z.string().max(1_024).default("/api/v1/session"),
 });
 const interactiveCallbackSchema = z.object({
@@ -493,6 +509,7 @@ interface HttpEnvironment {
     readonly requestSpan: Tracer.Span;
     readonly sessionCsrfDigest: string | null;
     readonly sessionToken: string | null;
+    readonly uploadGrant: string | null;
   };
 }
 
@@ -521,7 +538,7 @@ export interface HttpAppDependencies {
   readonly linkedArtifacts?: boolean;
   readonly mcpOAuthResource?: McpOAuthResourceConfiguration;
   /**
-   * Advertises owner-scoped management for people (ADR 0038). The
+   * Advertises owner-scoped management for people (ADR 0138). The
    * authorization service enforces it; this only lets Review hide controls.
    */
   readonly ownerScopedManagement?: boolean;
@@ -546,6 +563,8 @@ export interface ApiOAuthResourceConfiguration {
 export interface McpOAuthResourceConfiguration {
   readonly authorizationServerMetadata: OAuthMetadata;
   readonly resource: string;
+  /** Scopes a client must request at the issuer to obtain an MCP token. */
+  readonly scopesSupported?: readonly string[];
 }
 
 /** Machine-readable result of one declared runtime dependency probe. */
@@ -647,12 +666,18 @@ export function createHttpApp(
     const resourceServerUrl = new URL(
       dependencies.mcpOAuthResource.resource,
     );
-    const metadataOptions = {
+    let metadataOptions: Parameters<
+      typeof buildOAuthProtectedResourceMetadata
+    >[0] = {
       oauthMetadata:
         dependencies.mcpOAuthResource.authorizationServerMetadata,
       resourceName: "Artifact Server MCP",
       resourceServerUrl,
     };
+    const scopesSupported = dependencies.mcpOAuthResource.scopesSupported;
+    if (scopesSupported !== undefined) {
+      metadataOptions = {...metadataOptions, scopesSupported: [...scopesSupported]};
+    }
     const protectedMetadata = {
       ...buildOAuthProtectedResourceMetadata(metadataOptions),
       bearer_methods_supported: ["header"],
@@ -805,8 +830,16 @@ export function createHttpApp(
   app.on(
     ["GET", "HEAD"],
     ["/review", "/review/*"],
-    (context) =>
-      serveWebAsset(context, dependencies, "/review.html", "application-shell"),
+    async (context) => {
+      const shortLink = await resolvePublicShortLink(context, dependencies);
+      if (shortLink !== null) return shortLink;
+      return serveWebAsset(
+        context,
+        dependencies,
+        "/review.html",
+        "application-shell",
+      );
+    },
   );
 
   app.on(["GET", "HEAD"], "/workbench", (context) => {
@@ -857,6 +890,22 @@ export function createHttpApp(
           message: "A valid Artifact Server API key is required.",
         });
       }
+      if (isUploadGrantToken(parsed.data)) {
+        if (
+          context.req.method !== "PUT"
+          || !uploadFileRoutePattern.test(context.req.path)
+        ) {
+          throw new AuthenticationRequired({
+            message: "A valid upload grant is required.",
+          });
+        }
+        // No principal: the file route checks the grant against its upload.
+        context.set("authenticationMethod", "bearer");
+        context.set("sessionCsrfDigest", null);
+        context.set("sessionToken", null);
+        context.set("uploadGrant", parsed.data);
+        return next();
+      }
       const principal = await runHttpApplicationEffect(
         context,
         dependencies,
@@ -870,6 +919,7 @@ export function createHttpApp(
       context.set("principal", principal);
       context.set("sessionCsrfDigest", null);
       context.set("sessionToken", null);
+      context.set("uploadGrant", null);
       return next();
     }
 
@@ -895,6 +945,7 @@ export function createHttpApp(
     context.set("principal", authenticated.principal);
     context.set("sessionCsrfDigest", authenticated.csrfDigest);
     context.set("sessionToken", parsedSession.data);
+    context.set("uploadGrant", null);
     if (isUnsafeMethod(context.req.method)) {
       requireBrowserMutationSecurity(context, dependencies);
     }
@@ -1045,7 +1096,11 @@ export function createHttpApp(
     const started = await runHttpApplicationEffect(
       context,
       dependencies,
-      InteractiveLoginService.use((login) => login.start(query.returnTo)),
+      InteractiveLoginService.use((login) =>
+        login.start(query.returnTo, {
+          selectAccount: query.prompt === selectAccountPrompt,
+        })
+      ),
     );
     setLoginHandshakeCookie(context, dependencies, started.handshake);
     context.header("Cache-Control", "private, no-store");
@@ -1115,14 +1170,19 @@ export function createHttpApp(
   });
 
   app.get("/api/v1/members", async (context) => {
-    const members = await runHttpApplicationEffect(
+    const listed = await runHttpApplicationEffect(
       context,
       dependencies,
       InstallationAccessService.use((access) =>
-        access.listMembers(context.get("principal"))
+        access.listMembers(context.get("principal")).pipe(
+          Effect.map((members) => ({
+            members,
+            membershipSource: access.membershipSource,
+          })),
+        )
       ),
     );
-    return context.json({members});
+    return context.json(listed);
   });
 
   app.post("/api/v1/members", boundedJsonBody, async (context) => {
@@ -1150,6 +1210,59 @@ export function createHttpApp(
         access.deactivateMember(
           context.get("principal"),
           context.req.param("memberId"),
+        )
+      ),
+    );
+    return context.json({member});
+  });
+
+  app.post("/api/v1/members/:memberId/activate", async (context) => {
+    const member = await runHttpApplicationEffect(
+      context,
+      dependencies,
+      InstallationAccessService.use((access) =>
+        access.activateMember(
+          context.get("principal"),
+          context.req.param("memberId"),
+        )
+      ),
+    );
+    return context.json({member});
+  });
+
+  const updateMemberSchema = z.object({
+    displayName: z.string().trim().min(1).max(200),
+  });
+  const setMemberRoleSchema = z.object({
+    role: memberRoleSchema,
+  });
+
+  app.patch("/api/v1/members/:memberId", async (context) => {
+    const body = updateMemberSchema.parse(await context.req.json());
+    const member = await runHttpApplicationEffect(
+      context,
+      dependencies,
+      InstallationAccessService.use((access) =>
+        access.updateMemberDisplayName(
+          context.get("principal"),
+          context.req.param("memberId"),
+          body.displayName,
+        )
+      ),
+    );
+    return context.json({member});
+  });
+
+  app.post("/api/v1/members/:memberId/role", async (context) => {
+    const body = setMemberRoleSchema.parse(await context.req.json());
+    const member = await runHttpApplicationEffect(
+      context,
+      dependencies,
+      InstallationAccessService.use((access) =>
+        access.updateMemberRole(
+          context.get("principal"),
+          context.req.param("memberId"),
+          body.role,
         )
       ),
     );
@@ -2231,6 +2344,7 @@ export function createHttpApp(
         ArtifactManagementService.use((management) =>
           management.changeAccess({
             accessSetting: body.accessSetting,
+            expectedAccessSetting: body.expectedAccessSetting,
             artifactId: context.req.param("artifactId"),
             expectedCurrentVersionId: body.expectedCurrentVersionId,
             idempotencyKey: requiredIdempotencyKey(
@@ -2307,6 +2421,35 @@ export function createHttpApp(
     return context.json(change);
   });
 
+  app.put(
+    "/api/v1/artifacts/:artifactId/owner",
+    boundedJsonBody,
+    async (context) => {
+      const body = transferOwnershipSchema.parse(await context.req.json());
+      const state = await runHttpApplicationEffect(
+        context,
+        dependencies,
+        ArtifactManagementService.use((management) =>
+          management.transferOwnership({
+            artifactId: context.req.param("artifactId"),
+            expectedCurrentVersionId: body.expectedCurrentVersionId,
+            idempotencyKey: requiredIdempotencyKey(
+              context.req.header("idempotency-key"),
+            ),
+            ownerPrincipalId: body.ownerPrincipalId,
+            principal: context.get("principal"),
+            projectId: requestedProjectId(context),
+          })
+        ),
+      );
+      return context.json(artifactStateResponse(
+        responseApplicationUrl(context, dependencies),
+        dependencies.contentDomain,
+        state,
+      ));
+    },
+  );
+
   app.patch(
     "/api/v1/artifacts/:artifactId/tags",
     boundedJsonBody,
@@ -2332,6 +2475,30 @@ export function createHttpApp(
         responseApplicationUrl(context, dependencies),
         dependencies.contentDomain,
         state,
+      ));
+    },
+  );
+
+  app.patch(
+    "/api/v1/artifacts/:artifactId/review-mode",
+    boundedJsonBody,
+    async (context) => {
+      const body = changeReviewModeSchema.parse(await context.req.json());
+      const state = await runHttpApplicationEffect(
+        context,
+        dependencies,
+        ArtifactManagementService.use((management) =>
+          management.changeReviewMode({
+            ...body,
+            artifactId: context.req.param("artifactId"),
+            idempotencyKey: requiredIdempotencyKey(context.req.header("idempotency-key")),
+            principal: context.get("principal"),
+            projectId: requestedProjectId(context),
+          })
+        ),
+      );
+      return context.json(artifactStateResponse(
+        responseApplicationUrl(context, dependencies), dependencies.contentDomain, state,
       ));
     },
   );
@@ -2410,17 +2577,26 @@ export function createHttpApp(
 
   app.put("/api/v1/uploads/:uploadId/files/:storageToken", async (context) => {
     const body = context.req.raw.body ?? emptyByteStream();
+    const grant = context.get("uploadGrant");
     const upload = await runHttpApplicationEffect(
       context,
       dependencies,
       StagedUploadService.use((stagedUploads) =>
-        stagedUploads.uploadFile({
-          body,
-          principal: context.get("principal"),
-          projectId: requestedProjectId(context),
-          storageToken: context.req.param("storageToken"),
-          uploadId: context.req.param("uploadId"),
-        })
+        grant === null
+          ? stagedUploads.uploadFile({
+            body,
+            principal: context.get("principal"),
+            projectId: requestedProjectId(context),
+            storageToken: context.req.param("storageToken"),
+            uploadId: context.req.param("uploadId"),
+          })
+          : stagedUploads.uploadFileWithGrant({
+            body,
+            grant: Redacted.make(grant, {label: "upload-grant"}),
+            projectId: requestedProjectId(context),
+            storageToken: context.req.param("storageToken"),
+            uploadId: context.req.param("uploadId"),
+          })
       ),
     );
     const file = upload.files.find(
@@ -2805,6 +2981,68 @@ export function createHttpApp(
   return app;
 }
 
+/**
+ * One short link per artifact: `/review/<artifact id>`, in exactly that form.
+ * A public artifact redirects to its immutable content; the trailing-slash,
+ * nested and malformed forms, and every id the caller cannot see, get the same
+ * 404 the legacy artifact route answers with, so no response can reveal whether
+ * an id is unknown, unpublished or private.
+ */
+const shortLinkPathPattern = /^\/review\/(art_[^/]*)(\/.*)?$/iu;
+const shortLinkArtifactIdPattern = /^art_[0-9a-f-]{36}$/iu;
+
+function artifactMissingResponse(context: Context): Response {
+  const response = context.json(
+    {error: {code: "ARTIFACT_NOT_FOUND", message: "Artifact not found."}},
+    404,
+  );
+  // A negative answer must not outlive a later publish in a shared cache.
+  response.headers.set("Cache-Control", "no-store");
+  return response;
+}
+
+async function resolvePublicShortLink(
+  context: Context,
+  dependencies: HttpAppDependencies,
+): Promise<Response | null> {
+  const match = shortLinkPathPattern.exec(context.req.path);
+  if (match === null) return null;
+  const [, artifactId, suffix] = match;
+  if (artifactId === undefined) return null;
+  if (suffix !== undefined) return artifactMissingResponse(context);
+  if (!shortLinkArtifactIdPattern.test(artifactId)) {
+    return artifactMissingResponse(context);
+  }
+  const outcome = await runHttpApplicationEffect(
+    context,
+    dependencies,
+    ContentAccessService.use((contentAccess) =>
+      contentAccess.resolvePublicArtifact(artifactId).pipe(
+        Effect.map((current) => ({current, kind: "public"}) as const),
+        // Only "unknown" and "not public" become the shared 404. A storage or
+        // project failure still reaches the error handler as a 5xx, so an outage
+        // is logged and never cached as a missing artifact.
+        Effect.catchTag("ArtifactNotFound", () =>
+          Effect.succeed({kind: "unavailable"} as const)),
+        Effect.catchTag("ContentSessionRequired", () =>
+          Effect.succeed({kind: "unavailable"} as const)),
+      )
+    ),
+  );
+  if (outcome.kind !== "public") return artifactMissingResponse(context);
+  const redirect = context.redirect(
+    versionBrowserUrl(
+      responseApplicationUrl(context, dependencies),
+      dependencies.contentDomain,
+      outcome.current.version.contentToken,
+    ),
+    302,
+  );
+  // A revoked or unpublished link must not survive in a browser or proxy cache.
+  redirect.headers.set("Cache-Control", "no-store");
+  return redirect;
+}
+
 function apiBearerChallenge(
   context: {readonly req: {readonly path: string}},
   dependencies: HttpAppDependencies,
@@ -2925,6 +3163,7 @@ function signInFailurePage(error: Error): ChosenBrowserFailurePage | null {
   const {status} = httpFailure(error);
   switch (error._tag) {
     case "IdentityAdmissionDenied":
+    case "InteractiveLoginDenied":
       return {page: browserFailurePages.admissionRefused, status};
     case "LoginAttemptRejected":
     case "IdentityProviderFailure":
@@ -4664,6 +4903,9 @@ function reviewFrameContentSecurityPolicy(contentDomain: string): string {
     "font-src * data:",
     "media-src * data: blob:",
     `connect-src ${contentSources}`,
+    // An artifact can embed its own pages. They load from the content host and
+    // inherit the sandbox, so they stay opaque-origin documents.
+    `frame-src ${contentSources}`,
     "frame-ancestors 'self'",
   ].join("; ");
 }

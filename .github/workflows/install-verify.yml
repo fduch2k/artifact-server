@@ -35,10 +35,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-14]
+        os: [ubuntu-latest, macos-15]
     steps:
       - name: Install Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.15.0
           package-manager-cache: false
@@ -180,7 +180,7 @@ jobs:
       packages: read
     steps:
       - name: Install Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.15.0
           package-manager-cache: false
@@ -211,6 +211,10 @@ jobs:
             --jq .content | base64 --decode > "$work/compose.yaml"
           export ARTIFACT_SERVER_CONTENT_DOMAIN=content.example.net
           export ARTIFACT_SERVER_IMAGE="$image_reference"
+          # A team server refuses to start without a browser sign-in provider.
+          # Nobody signs in here, so a reserved issuer name is enough.
+          export ARTIFACT_SERVER_OIDC_CLIENT_ID=artifact-server-install-verify
+          export ARTIFACT_SERVER_OIDC_ISSUER=https://identity.example.com
           export ARTIFACT_SERVER_ORIGIN=https://artifacts.example.com
           export ARTIFACT_SERVER_PORT=8787
           export ARTIFACT_SERVER_READINESS_WITHDRAWAL_MS=0
@@ -284,7 +288,7 @@ jobs:
       contents: read
     steps:
       - name: Install Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.15.0
           registry-url: https://registry.npmjs.org

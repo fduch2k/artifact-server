@@ -61,9 +61,8 @@ async function openComments(
   return page;
 }
 
-function filter(page: Page, name: string) {
-  return page.getByRole("navigation", {name: "Comment filters"})
-    .getByRole("button", {name});
+function filter(page: Page) {
+  return page.getByRole("combobox", {name: "Comment filter"});
 }
 
 const cards = (page: Page) => page.locator(".as-comment-card");
@@ -77,7 +76,7 @@ function anchored(selector: string, text: string) {
 }
 
 test.describe("Review thread views", () => {
-  test("CMT-025-B CMT-025-F: Resolved and All keep threads an agent addressed, and the count matches All", async ({browser}) => {
+  test("CMT-125-B CMT-125-F: Resolved and All keep threads an agent addressed, and the count matches All", async ({browser}) => {
     const fixture = await startBrowserFixture(browser);
     try {
       const published = await publishFixture(fixture, "cmt-025");
@@ -128,12 +127,12 @@ test.describe("Review thread views", () => {
 
       const page = await openComments(fixture, published.artifact.id, published.version.id);
       await expect(page.locator(".as-artifact-card[aria-current='true']"))
-        .toContainText("4 comments");
+        .toHaveAccessibleName(/4 comments across versions/u);
 
       await expect(cards(page)).toHaveCount(1);
       await expect(cards(page)).toContainText("Thread four");
 
-      await filter(page, "Resolved").click();
+      await filter(page).selectOption("resolved");
       await expect(cards(page)).toHaveCount(3);
       await Promise.all(addressedThreads.map(async (thread) => {
         const card = cards(page).filter({hasText: thread.body});
@@ -141,35 +140,36 @@ test.describe("Review thread views", () => {
         await expect(card.locator("header [data-state]")).toHaveText("resolved");
       }));
 
-      await filter(page, "All").click();
+      await filter(page).selectOption("all");
       await expect(cards(page)).toHaveCount(4);
 
-      await filter(page, "Sent (3)").click();
+      await expect(filter(page).locator("option", {hasText: "Sent"})).toHaveText("Sent (3)");
+      await filter(page).selectOption("sent");
       await expect(cards(page)).toHaveCount(3);
       await expect(page.getByText("Addressed", {exact: true})).toHaveCount(3);
 
       // Reopening an addressed thread hands it back to the reviewer (DSP-009-F):
       // it is open, sendable, and drawn once, never twice.
-      await filter(page, "Resolved").click();
+      await filter(page).selectOption("resolved");
       const reopened = addressedThreads[0];
       if (reopened === undefined) throw new Error("The reopened thread is missing.");
       await cards(page).filter({hasText: reopened.body})
         .getByRole("button", {name: "Reopen"}).click();
       await expect(cards(page)).toHaveCount(2);
-      await filter(page, "Open").click();
+      await filter(page).selectOption("open");
       await expect(cards(page)).toHaveCount(2);
       await expect(page.getByRole("button", {name: "Send all open (2) to mailbox"}))
         .toBeVisible();
-      await filter(page, "All").click();
+      await filter(page).selectOption("all");
       await expect(cards(page)).toHaveCount(4);
       await expect(page.locator(".as-artifact-card[aria-current='true']"))
-        .toContainText("4 comments");
+        .toHaveAccessibleName(/4 comments across versions/u);
     } finally {
       await stopBrowserFixture(fixture);
     }
   });
 
-  test("CMT-026-B CMT-026-F: an empty Open view points to threads sent to agents instead of calling them resolved", async ({browser}) => {
+  test("CMT-126-B CMT-126-F: an empty Open view points to threads sent to agents instead of calling them resolved", async ({browser}) => {
     const fixture = await startBrowserFixture(browser);
     try {
       const published = await publishFixture(fixture, "cmt-026");
@@ -194,7 +194,7 @@ test.describe("Review thread views", () => {
       await page.getByRole("button", {name: "Send all open (3) to builder"}).click();
       await expect(page.getByText(/^Queued for builder/u)).toBeVisible();
       await expect(cards(page)).toHaveCount(0);
-      const empty = page.locator(".as-comments > .as-inspector-empty");
+      const empty = page.locator(".as-comments .as-inspector-empty");
       await expect(empty).toHaveText("Nothing open. 3 sent to agents — see Sent.");
       await expect(page.getByText("All comments on this version are resolved."))
         .toHaveCount(0);
@@ -204,7 +204,7 @@ test.describe("Review thread views", () => {
       await expect(preview.locator("button[data-plannotator-marker]")).toHaveCount(0);
       await expect(page.getByRole("button", {name: "Send all open (0) to builder"}))
         .toBeDisabled();
-      await filter(page, "All").click();
+      await filter(page).selectOption("all");
       await expect(cards(page)).toHaveCount(4);
       await Promise.all(threads.slice(0, 3).map((thread) =>
         expect(cards(page).filter({hasText: thread.body}).getByRole("button", {
@@ -212,13 +212,13 @@ test.describe("Review thread views", () => {
         })).toHaveCount(0)
       ));
 
-      await filter(page, "Open").click();
+      await filter(page).selectOption("open");
       await empty.getByRole("button", {name: "see Sent"}).click();
-      await expect(filter(page, "Sent (3)")).toHaveAttribute("aria-pressed", "true");
+      await expect(filter(page)).toHaveValue("sent");
       await expect(cards(page)).toHaveCount(3);
 
       // With nothing sent and everything resolved, the old wording still holds.
-      await filter(page, "Open").click();
+      await filter(page).selectOption("open");
       await expect(empty).toContainText("Nothing open. 3 sent to agents");
       const resolutions = await Promise.all(threads.slice(0, 3).map((thread) =>
         owner.setThreadState(published, thread.id, "resolved")
@@ -231,7 +231,7 @@ test.describe("Review thread views", () => {
     }
   });
 
-  test("CMT-027-B CMT-027-F: only a Review anchor that cannot be placed warns that its location is unavailable", async ({browser}) => {
+  test("CMT-127-B CMT-127-F: only a Review anchor that cannot be placed warns that its location is unavailable", async ({browser}) => {
     const fixture = await startBrowserFixture(browser);
     try {
       const published = await publishFixture(fixture, "cmt-027");

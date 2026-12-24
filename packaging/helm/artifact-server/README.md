@@ -113,6 +113,56 @@ names empty, add the provider annotations under `serviceAccount.annotations`,
 and set `serviceAccount.automountServiceAccountToken` only when that identity
 mechanism requires the projected Kubernetes token.
 
+## RDS IAM database authentication
+
+On Amazon RDS for PostgreSQL or Aurora PostgreSQL, the application can sign a
+short-lived IAM authentication token for each new database connection instead
+of holding a long-lived database password. Set:
+
+```yaml
+configuration:
+  postgresAuth: rds-iam
+```
+
+Then the `database-url` Secret value carries no password. It names the user,
+the RDS endpoint, and the database, and must request TLS and verify the server
+certificate:
+
+```
+postgres://artifact_server_app@mydb.abc123.us-east-1.rds.amazonaws.com:5432/artifactserver?sslmode=verify-full
+```
+
+The server takes the AWS region from the endpoint host name, as in
+`us-east-1` above, so nothing else needs to be set. Only a custom DNS name that
+does not name a region needs the pod to have `AWS_REGION` (or
+`AWS_DEFAULT_REGION`) set to the RDS instance's region; the chart has no value
+for extra environment variables, so set it through your platform's workload
+identity or admission configuration. The server also rejects a URL that has a
+password, no user, `sslmode` other than `require`, `verify-ca`, or `verify-full`,
+or a `host`, `port`, `user`, or `password` query parameter.
+
+Before you switch, do all of the following:
+
+- Enable IAM database authentication on the RDS instance.
+- Create the database user and grant it the `rds_iam` role, for example
+  `CREATE USER artifact_server_app WITH LOGIN; GRANT rds_iam TO artifact_server_app;`
+  and grant it the privileges the application needs on its database. A user
+  with `rds_iam` can no longer sign in with a password.
+- Give the pod an AWS identity, such as EKS Pod Identity or IRSA, whose policy
+  allows `rds-db:connect` on
+  `arn:aws:rds-db:<region>:<account>:dbuser:<db-resource-id>/<database-user>`.
+  The pod gets its credentials from the AWS default provider chain, the same
+  way it does for S3 under [Workload identity](#workload-identity).
+- Trust the RDS certificate authority. The release image ships the Amazon RDS
+  global CA bundle at `/usr/local/share/ca-certificates/aws-rds-global-bundle.pem`;
+  set `NODE_EXTRA_CA_CERTS` to that path if your chart values or image do not.
+
+A token is valid for 15 minutes and only matters when a connection opens. The
+server signs a new one every 5 minutes and keeps the previous one if signing
+fails, so a brief credentials outage does not drop traffic. If the first token
+cannot be signed, the process fails at startup and readiness stays false.
+Rotating the database password is no longer needed, because there is none.
+
 ## WorkOS authentication
 
 Private-team deployments require exactly one browser identity provider. To use
@@ -136,10 +186,11 @@ the chart mounts it as a file. `identity.oidcScopes` overrides the default
 OIDC client secret or scope list without an issuer and client.
 
 Browser login requires an active membership by default. To let the configured
-issuer admit new users as normal members after token validation, enable
-`identity.oidcAutoAdmit` (default `false`). Leave
-`identity.oidcAllowedEmailDomains` at its default empty list to trust the issuer's
-access restrictions, or provide exact email domains for new registrations:
+issuer admit new people as members on their first browser login, enable
+`identity.oidcAutoAdmit` (default `false`). Automatic admission needs an ID token
+whose `email_verified` claim is exactly `true`. Leave
+`identity.oidcAllowedEmailDomains` at its default empty list to admit every person
+the issuer signs in, or list exact email domains for new members:
 
 ```yaml
 identity:
@@ -157,17 +208,80 @@ automatic admission or a nonempty domain list without an OIDC issuer and client.
 The rendered variables are `ARTIFACT_SERVER_OIDC_AUTO_ADMIT` and
 `ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS`.
 
-Bootstrap the configured first administrator before other users sign in. Existing
-members keep their roles and may sign in outside the registration domain list;
-deactivated identities stay denied even when their provider email changes.
-Automatic admission applies only to OIDC browser login and grants no administrator
-role. MCP bearer authentication and WorkOS admission keep their existing rules.
+The bootstrap administrator must sign in first. Automatic admission grants only
+the member role and never reactivates a deactivated member. Existing members keep
+their roles and may sign in from outside the domain list. Only OIDC browser login
+admits automatically; MCP bearer tokens and WorkOS keep explicit admission.
+Microsoft Entra ID does not send `email_verified` by default, so on Entra nobody
+is admitted automatically. See `docs/deployment.md` for the full rule.
 
 The same issuer also protects the MCP endpoint: agents may present an end-user
 access token instead of an API key, and the server binds each call to the person
 who obtained it. Such a token must name `configuration.applicationOrigin`
 followed by `/mcp` in `aud`, which the provider produces from an audience mapper
 or an RFC 8707 resource indicator.
+
+`identity.oidcMcpAudience` replaces that audience for a provider that names
+something else, `identity.oidcMcpScopes` lists the scopes MCP clients must
+request, and `identity.oidcSubjectClaim` changes the claim that binds a person
+from `sub` to a stable identifier such as `oid` or `uid`; mutable claims such as
+`email` or `upn` fail startup. `identity.oidcMcpAudience` requires an MCP API
+scope in `identity.oidcMcpScopes`. Microsoft Entra ID uses all three; see the
+deployment guide.
+
+Access can also follow the issuer's groups instead of manual admission. Set
+`identity.oidcMemberGroups`, `identity.oidcAdministratorGroups`, or both to
+lists of exact group names, and `identity.oidcGroupsClaim` when the claim is not
+called `groups`:
+
+```yaml
+identity:
+  oidcClientId: artifact-server
+  oidcIssuer: https://idp.example.com/realms/main
+  oidcMemberGroups: [artifact-users]
+  oidcAdministratorGroups: [artifact-admins]
+```
+
+Every sign-in and every MCP token then admits the person with the role their
+groups grant, changes that role when the groups change, and deactivates the
+member when no listed group remains. A token without the groups claim changes
+nothing, and the last active administrator is never demoted or deactivated.
+Settings then refuses manual admission, role changes, and reactivation. The
+values are unset by default, and the
+chart rejects them without an OIDC issuer and client, a claim name without a
+group list, and group names containing commas. See the deployment guide for the
+issuer side.
+
+With Keycloak, a directory sync can also admit group members before they ever
+sign in, and deactivate leavers without waiting for them to return. Set
+`identity.oidcDirectoryClientId` to a confidential client with service accounts
+on, and `secret.keys.oidcDirectoryClientSecret` to the Secret key holding its
+client secret. `identity.oidcDirectoryProvider` defaults to `keycloak`, the only
+provider. The chart then adds the `<release>-sync-directory` CronJob, which runs
+`maintenance sync-directory --once` on `directorySync.schedule` (every ten
+minutes by default) with `concurrencyPolicy: Forbid`, and counts one more
+Postgres connection against `configuration.postgresConnectionBudget`. Only that
+CronJob mounts the directory client secret and receives the directory settings.
+The chart rejects directory values without the OIDC issuer, client, and group
+lists, and a client ID without its secret key.
+
+```yaml
+identity:
+  oidcIssuer: https://idp.example.com/realms/main
+  oidcClientId: artifact-server
+  oidcMemberGroups: [artifact-users]
+  oidcAdministratorGroups: [artifact-admins]
+  oidcDirectoryClientId: artifact-server-directory
+secret:
+  keys:
+    oidcDirectoryClientSecret: oidc-directory-client-secret
+configuration:
+  postgresConnectionBudget: 23
+```
+
+Every pod sets `enableServiceLinks: false`. A release named `artifact-server`
+would otherwise receive `ARTIFACT_SERVER_PORT=tcp://...` from its own Service,
+which the server reads as its listening port.
 
 One installation has one browser-login provider. The chart rejects values that
 configure neither provider or configure WorkOS and OIDC together.

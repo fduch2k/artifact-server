@@ -1,5 +1,5 @@
 /**
- * Live MCP host qualification for tool-result nudges (MCP-021, ADR 0041).
+ * Live MCP host qualification for tool-result nudges (MCP-121, ADR 0141).
  *
  * Starts a real Artifact Server on a temporary data directory, queues one
  * review bundle for the API key's mailbox agent, then asks each installed
@@ -96,7 +96,7 @@ async function main(): Promise<void> {
       outcomes,
       passed: outcomes.every((outcome) => outcome.nudgeSeenByModel),
       recordedAt: new Date().toISOString(),
-      requirement: "MCP-021",
+      requirement: "MCP-121",
     };
     await writeFile(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`);
     for (const outcome of outcomes) {

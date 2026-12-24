@@ -88,7 +88,7 @@ describe("authorization policy", () => {
     );
   });
 
-  test("AUTH-035: owner-scoped capabilities reach only the artifacts the key's member owns", async () => {
+  test("AUTH-135: owner-scoped capabilities reach only the artifacts the key's member owns", async () => {
     expect.hasAssertions();
     const owned = artifactFixture();
     const colleagues = {...artifactFixture(), ownerPrincipalId: "member-colleague"};
@@ -138,7 +138,7 @@ describe("authorization policy", () => {
     );
   });
 
-  test("AUTH-036: any key holding agent:connect connects agents, a person's session never does", async () => {
+  test("AUTH-136: any key holding agent:connect connects agents, a person's session never does", async () => {
     expect.hasAssertions();
     const connect = [principalCapabilities.connectAgents];
     await expectAllowed((authorization) =>
@@ -261,6 +261,7 @@ function artifactFixture(): ArtifactRecord {
     name: "Authorization fixture",
     ownerPrincipalId: "member-owner",
     projectId: "prj_default",
+    reviewMode: "annotate",
     tags: [],
   };
 }

@@ -1,23 +1,34 @@
 /**
  * Run inside the artifact's srcdoc sandbox. Its injected content-domain base
- * is needed for resources, but fragment-only links belong to this document.
+ * is needed for resources, but it would also resolve fragment-only links
+ * against the content host, a navigation the frame's CSP blocks. Re-target
+ * those links at this document's own `about:srcdoc` URL so the browser
+ * performs a real same-document fragment navigation: it scrolls natively,
+ * applies `:target`, records history, and fires `hashchange` for hash routers.
+ * The URL is made absolute against `document.URL` because every relative
+ * `location` and `history` URL would resolve against the injected base.
  *
- * Since @plannotator/ui 0.67 the viewer's bridge owns fragment links: a
- * document capture listener cancels every followed `#` link and scrolls to
- * the element it names. It knows nothing of HTML's `#top`, which scrolls to
- * the document start when no element carries that name, so the click is
- * cancelled and nothing moves (ADR 0046). This listener covers exactly that
- * case. It sits on the window in the capture phase, which every click reaches
- * before the bridge's document listener, and cancels the click so the bridge
- * leaves it alone. Every other fragment link is the bridge's.
- *
- * A click the bridge would pin rather than follow is left to it: the
- * platform modifier, Shift, and the trailing click of a drag that selected
- * text.
+ * Since @plannotator/ui 0.67 the viewer's bridge cancels every followed `#`
+ * link on the way down, before the page's own handlers, and only scrolls to
+ * the element it names (ADR 0146). This keeps the page's side of the bargain:
+ * the bridge sees such a click as already taken and leaves it alone, the
+ * page's handlers then see its true state, and a page that cancels the click
+ * keeps it. The bridge still pins what it would pin: a click with a modifier,
+ * the trailing click of a drag that selected text, and a bare `#` in Annotate.
  *
  * This function is serialized into an inline script and must be self-contained.
  */
 export function installFragmentLinks(): void {
+  /** Clicks taken here, each with the address its link asks for. */
+  const taken = new WeakMap<Event, string>();
+
+  const follow = (event: Event): void => {
+    const address = taken.get(event);
+    if (address !== undefined) window.location.href = address;
+  };
+
+  // The window hears every click first. While the event is on its way through
+  // the document's own listeners, where the bridge sits, it reads as cancelled.
   window.addEventListener("click", (event: MouseEvent): void => {
     if (
       event.defaultPrevented || event.button !== 0 || event.altKey
@@ -34,20 +45,49 @@ export function installFragmentLinks(): void {
       ?? "";
     if (target !== "" && target.toLowerCase() !== "_self") return;
     const href = link.getAttribute("href")?.trim();
-    if (href === undefined || !href.startsWith("#")) return;
-
-    let fragment = href.slice(1);
-    try {
-      fragment = decodeURIComponent(fragment);
-    } catch {
-      // An authored literal ID can contain an invalid percent escape.
-    }
-    if (fragment.toLowerCase() !== "top") return;
-    // An element that carries the name is a real target: the bridge scrolls to it.
-    if (document.getElementById(fragment) !== null) return;
-    if (document.getElementsByName(fragment).length > 0) return;
-
-    event.preventDefault();
-    window.scrollTo(0, 0);
+    if (href?.startsWith("#") !== true) return;
+    // Same document URL with only the fragment replaced: the browser treats it
+    // as a fragment navigation, so missing or malformed targets stay here too.
+    taken.set(event, new URL(href, document.URL).href);
+    Object.defineProperty(event, "defaultPrevented", {configurable: true, value: true});
   }, true);
+
+  // The root element comes right after the document: the page takes over here.
+  document.documentElement.addEventListener("click", (event: MouseEvent): void => {
+    if (!taken.has(event)) return;
+    Reflect.deleteProperty(event, "defaultPrevented");
+
+    // A page handler that stops the click hides it from the last listener
+    // below, and the browser would then leave for the content host. Hold the
+    // default, and follow the link afterwards unless the page also cancels it.
+    let held = false;
+    const holdDefault = (): void => {
+      if (held || event.defaultPrevented) return;
+      held = true;
+      event.preventDefault();
+      let canceled = false;
+      event.preventDefault = (): void => {
+        canceled = true;
+      };
+      setTimeout(() => {
+        if (!canceled) follow(event);
+      }, 0);
+    };
+    const stop = event.stopPropagation.bind(event);
+    const stopImmediately = event.stopImmediatePropagation.bind(event);
+    event.stopPropagation = (): void => {
+      stop();
+      holdDefault();
+    };
+    event.stopImmediatePropagation = (): void => {
+      stopImmediately();
+      holdDefault();
+    };
+  }, true);
+
+  window.addEventListener("click", (event: MouseEvent): void => {
+    if (!taken.has(event) || event.defaultPrevented) return;
+    event.preventDefault();
+    follow(event);
+  });
 }

@@ -33,6 +33,29 @@ Compact Compose uses one SQLite database and one file volume. Run only one appli
 
 External-storage deployments use PostgreSQL and object storage. These deployments support replaceable application processes and horizontal scaling.
 
+### Authenticate to Amazon RDS with IAM
+
+By default the application reads a database password from `ARTIFACT_SERVER_DATABASE_URL` or `ARTIFACT_SERVER_DATABASE_URL_FILE`. On Amazon RDS for PostgreSQL or Aurora PostgreSQL it can instead sign an IAM authentication token for each new connection, so no long-lived database password exists.
+
+| Variable | Value |
+| --- | --- |
+| `ARTIFACT_SERVER_DATABASE_AUTH` | `rds-iam`. The default is `password`. |
+| `ARTIFACT_SERVER_DATABASE_URL` or `_FILE` | A URL with no password that names the database user, the RDS endpoint, and the database, for example `postgresql://artifactserver@mydb.abc123.us-east-1.rds.amazonaws.com:5432/artifactserver?sslmode=verify-full`. |
+
+An Amazon RDS endpoint (an instance, an Aurora cluster or reader, or an RDS Proxy) puts its region before `rds.amazonaws.com`, so the server reads the region from the URL. A custom DNS name, such as a CNAME, cannot be parsed, so the process must have `AWS_REGION` (or, failing that, `AWS_DEFAULT_REGION`) set to the region of the RDS instance. For an RDS endpoint the host decides and these variables are ignored.
+
+The server fails at configuration time, before it opens a connection, when the region cannot be determined, or when the URL has a password, has no user, does not set `sslmode` to `require`, `verify-ca`, or `verify-full`, or sets a `host`, `port`, `user`, or `password` query parameter. IAM tokens are never sent without TLS, and a query parameter cannot make the server sign a token for a different host or user than it connects to. Use `verify-full` and trust the RDS certificate authority: the release image ships the Amazon RDS global CA bundle at `/usr/local/share/ca-certificates/aws-rds-global-bundle.pem` for `NODE_EXTRA_CA_CERTS`.
+
+Prepare the database and the identity before you switch:
+
+1. Turn on IAM database authentication for the RDS instance.
+2. Create the database user and grant it the `rds_iam` role: `CREATE USER artifactserver WITH LOGIN; GRANT rds_iam TO artifactserver;`. A user with `rds_iam` can no longer sign in with a password. Grant the user the same privileges on the database that the password user had.
+3. Give the process an AWS identity (EKS Pod Identity, IRSA, an ECS task role, or an instance profile) whose policy allows `rds-db:connect` on `arn:aws:rds-db:<region>:<account>:dbuser:<db-resource-id>/<database-user>`. The server finds credentials through the AWS default provider chain, as it does for S3.
+
+An RDS IAM token is valid for 15 minutes and is checked only when a connection opens. The server signs a token before it opens its first connection, so a process with no usable AWS credentials fails at startup. It then signs a new token every five minutes. If a refresh fails, the server keeps the previous token, which keeps working until it expires, and logs a warning that never contains the token. Existing connections are not affected by token expiry. Signing is local and calls no network service.
+
+`migrate`, `integrity check`, `config check`, and the serving processes all use the same settings. In the Helm chart, set `configuration.postgresAuth: rds-iam`; see the chart README.
+
 ## Configure authentication
 
 Local-owner access works only on an exact loopback origin. Do not use it for remote access.
@@ -41,29 +64,47 @@ Remote deployments use WorkOS or a generic OIDC provider. Network access and app
 
 ### Admit members through OIDC browser login
 
-By default, a successful identity-provider login still requires an active Artifact
-Server membership. For an issuer that already restricts who may sign in, such as
-Dex with a corporate-domain filter, set `ARTIFACT_SERVER_OIDC_AUTO_ADMIT=true` to
-admit new browser users as normal members after OIDC token validation succeeds.
-The switch accepts exactly `true` or `false` and defaults to `false`.
+By default, an administrator admits each person, and a successful
+identity-provider login without an active membership is refused. For an issuer
+that already controls who may sign in, such as Dex with a corporate connector or
+a Google Workspace domain, set `ARTIFACT_SERVER_OIDC_AUTO_ADMIT=true`. A person
+the issuer signs in is then admitted on their first browser login. The switch
+accepts exactly `true` or `false` and defaults to `false`.
 
-Leave `ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS` unset or empty to trust the
-configured issuer's access restrictions. To restrict new registrations further,
-set a comma-separated list such as `example.com,example.org`. Domains are trimmed
-and lowercased, then matched against the complete email domain: `example.com`
-does not accept `sub.example.com`, `otherexample.com`, or wildcard entries.
+Automatic admission follows these rules:
 
-The domain list applies only to new automatic registrations. Explicitly admitted
-members keep their roles and can sign in outside that list. A deactivated member
-cannot regain access by changing the email attached to the same issuer and subject.
-The first member still must be the configured bootstrap administrator; automatic
-admission does not replace that bootstrap step or grant administrator privileges.
-An explicitly unverified email remains denied. WorkOS, local-owner login, and MCP
-bearer authentication keep their existing admission rules.
+1. The ID token must carry `email_verified` as the JSON boolean `true`. An absent
+   claim or `false` gets the same refusal page as any unadmitted person. A string
+   such as `"true"` is a malformed token and fails the login.
+2. A new person always gets the member role. Automatic admission never grants
+   administrator. An administrator can change the role later.
+3. A deactivated member stays refused. Automatic admission never reactivates a
+   member, also when the issuer sends a changed email for the same subject.
+4. Existing members keep their role and sign in as before.
+5. The first sign-in on an empty installation is still the bootstrap
+   administrator (`ARTIFACT_SERVER_BOOTSTRAP_ADMIN_EMAIL`). Nobody is admitted
+   automatically before that person signs in.
+6. Only the configured OIDC browser login admits. WorkOS, local-owner login, and
+   MCP bearer tokens keep explicit admission. A person admitted through the
+   browser can then connect an MCP client.
 
-Both policy variables require a complete OIDC configuration, even when automatic
-admission is disabled. Invalid switch values or malformed domain lists fail startup.
-For Helm, use `identity.oidcAutoAdmit` and `identity.oidcAllowedEmailDomains`.
+Google Workspace, Okta, Keycloak, and Dex send `email_verified`. Microsoft Entra
+ID does not send it by default, so on Entra nobody is admitted automatically;
+admit people explicitly.
+
+`ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS` optionally limits new members to a
+comma-separated list such as `example.com,example.org`. Leave it unset or empty
+to admit every person the issuer signs in. Each entry is an exact domain without
+wildcards. The server compares it, case-insensitively, with the whole domain after
+the last `@` in the email: `example.com` does not match `sub.example.com`,
+`evil-example.com`, or `example.com.attacker.test`. The list applies only to new
+automatic admissions. A member an administrator admitted can sign in from any
+domain.
+
+Both variables belong to the OIDC configuration family. They require a complete
+OIDC configuration, also when automatic admission is off. An invalid switch value
+or a malformed domain list fails startup. For Helm, use `identity.oidcAutoAdmit`
+and `identity.oidcAllowedEmailDomains`.
 
 ### Let members issue personal API keys
 
@@ -150,7 +191,7 @@ server refuses them with `403 AUTHORIZATION_DENIED` either way.
 The switch accepts exactly `true` or `false` and defaults to `false`; any other
 value fails startup. It applies to compact Compose, external-storage Compose, and
 the Cloudflare Worker; the Helm chart does not render it yet. See
-[ADR 0038](../project/spec/decisions/0038-owner-scoped-member-management.md).
+[ADR 0138](../project/spec/decisions/0138-owner-scoped-member-management.md).
 
 ### Use a generic OIDC issuer for MCP
 
@@ -174,10 +215,28 @@ the client the agents use. Okta sets the audience on a custom authorization
 server. A provider that supports RFC 8707 resource indicators can bind it per
 request instead.
 
-Microsoft Entra ID cannot protect `/mcp` this way. Its v2.0 access tokens name
-the API's client ID in `aud`, not a URL, and its userinfo endpoint accepts only
-Microsoft Graph tokens. Entra installations keep browser login and use API keys
-for MCP.
+A provider that cannot bind the URL can name a different audience instead. Set
+`ARTIFACT_SERVER_OIDC_MCP_AUDIENCE` to the exact value its access tokens carry;
+it then replaces `<ARTIFACT_SERVER_ORIGIN>/mcp`. Set
+`ARTIFACT_SERVER_OIDC_MCP_SCOPES` to the scopes a client must request for such
+a token, and the server advertises them in its protected-resource metadata.
+
+When the audience is the client ID, an ID token issued to the same client
+carries the same `aud`. The audience override therefore requires at least one
+MCP API scope in `ARTIFACT_SERVER_OIDC_MCP_SCOPES`; `openid`, `profile`,
+`email`, `address`, `phone`, and `offline_access` do not count. The server
+refuses to start without one, and refuses every token whose `scope` or `scp`
+claim grants none of them. A token may name a URI-form scope by its last path
+segment, as Entra does: `<ARTIFACT_SERVER_ORIGIN>/mcp/access` is granted as
+`access`.
+
+`ARTIFACT_SERVER_OIDC_SUBJECT_CLAIM` changes the claim that binds a person on
+browser login and on `/mcp` from `sub`. It must name a stable identifier that
+the issuer never reassigns, such as `oid` or `uid`. The server refuses to start
+with a claim that people can change or that can pass to someone else: `email`,
+`upn`, `preferred_username`, `unique_name`, `name`, `given_name`,
+`family_name`, `middle_name`, `nickname`, `login`, `username`, or
+`phone_number`.
 
 On first use, the token or the issuer's userinfo response must carry the
 person's `email` with `email_verified: true`. A person who already signed in
@@ -203,6 +262,231 @@ or an ID-token claim such as `nonce` or `at_hash`.
 The server reads the issuer's discovery document once at startup. If the issuer
 cannot be reached then, the server logs a warning and starts with browser login
 and API keys only. MCP OAuth stays off until the next restart.
+
+### Use Microsoft Entra ID
+
+Entra ID works for browser login and for `/mcp` with one app registration that
+represents Artifact Server:
+
+1. Register a single-tenant web application. Add the redirect URI
+   `<ARTIFACT_SERVER_ORIGIN>/auth/callback`, create a client secret, and in the
+   manifest set `api.requestedAccessTokenVersion` to `2`
+   (`accessTokenAcceptedVersion` in the older manifest format).
+2. Under **Expose an API**, set the Application ID URI to exactly
+   `<ARTIFACT_SERVER_ORIGIN>/mcp` and add a delegated scope, for example
+   `access`. MCP clients send that URL as the RFC 8707 `resource` parameter, and
+   Entra refuses a `resource` that does not match the scope's application
+   (`AADSTS9010010`). An HTTPS Application ID URI must use a domain verified in
+   the tenant.
+3. Configure the issuer and the Entra-specific values:
+
+   ```sh
+   ARTIFACT_SERVER_OIDC_ISSUER=https://login.microsoftonline.com/<tenant-id>/v2.0
+   ARTIFACT_SERVER_OIDC_CLIENT_ID=<application-client-id>
+   ARTIFACT_SERVER_OIDC_CLIENT_SECRET_FILE=/run/secrets/oidc-client-secret
+   ARTIFACT_SERVER_OIDC_SUBJECT_CLAIM=oid
+   ARTIFACT_SERVER_OIDC_MCP_AUDIENCE=<application-client-id>
+   ARTIFACT_SERVER_OIDC_MCP_SCOPES=<ARTIFACT_SERVER_ORIGIN>/mcp/access
+   ```
+
+   Entra v2.0 access tokens always name the client ID in `aud`, and record the
+   granted scope as `access` in `scp`. Its `sub` differs for every app
+   registration, while `oid` identifies the person across the tenant, so a later
+   move to another registration keeps every membership. Do not use `upn`,
+   `preferred_username`, or `email`: Entra lets them change and reassigns them.
+   Choose the subject claim before the first login: changing it later creates
+   new bindings.
+4. Entra offers no dynamic client registration. Give agents the client ID, and
+   add each client's loopback redirect URI to the app registration. For Claude
+   Code, for example:
+
+   ```sh
+   claude mcp add --transport http --client-id <application-client-id> \
+     --client-secret --callback-port 33418 artifact-server <ARTIFACT_SERVER_ORIGIN>/mcp
+   ```
+
+   with `http://localhost:33418/callback` registered as a web redirect URI.
+
+Entra access tokens carry no `email` and no `email_verified`, and its userinfo
+endpoint accepts only Microsoft Graph tokens. A person is therefore recognized
+on `/mcp` after signing in through the browser once; a first contact through
+MCP alone is refused by the admission rules above.
+
+### Use Okta
+
+An Okta custom authorization server puts the person's login in the access
+token's `sub` and the stable user ID in `uid`, while the ID token's `sub` is
+that user ID. Add a `uid` claim with the value `user.id` to the ID token, and
+set `ARTIFACT_SERVER_OIDC_SUBJECT_CLAIM=uid` so both paths bind the same
+person. Set `ARTIFACT_SERVER_OIDC_MCP_SCOPES` to the custom scope the agents
+must request; without `scopes_supported`, some clients send no `scope`, and
+Okta refuses such a request unless the authorization server has a default
+scope.
+
+### Manage access with issuer groups
+
+By default an administrator admits each person by hand, and only the bootstrap
+administrator email signs in to an empty installation. A generic OIDC
+installation can instead take admission and roles from the issuer's group claim,
+so access is managed where people already are:
+
+| Setting | Helm value | Meaning |
+| --- | --- | --- |
+| `ARTIFACT_SERVER_OIDC_MEMBER_GROUPS` | `identity.oidcMemberGroups` | Groups whose people are admitted as members. |
+| `ARTIFACT_SERVER_OIDC_ADMINISTRATOR_GROUPS` | `identity.oidcAdministratorGroups` | Groups whose people are admitted as administrators. |
+| `ARTIFACT_SERVER_OIDC_GROUPS_CLAIM` | `identity.oidcGroupsClaim` | The claim that lists a person's groups. Defaults to `groups`. |
+
+The environment variables take comma-separated lists; the Helm values take YAML
+lists. Names are trimmed and compared exactly, including case. The policy is on
+when either list names a group, and both lists require the OIDC issuer and
+client. With none of these set, nothing changes.
+
+While the policy is on, every browser sign-in and every MCP access token is
+checked against it. The email must still be verified. Then:
+
+| The sign-in reports | An active member | Anyone else |
+| --- | --- | --- |
+| An administrator group | Is or becomes an administrator | Is admitted or restored as an administrator |
+| A member group, no administrator group | Is or becomes a member | Is admitted or restored as a member |
+| A groups claim with no configured group | Is deactivated and refused | Is refused |
+| No groups claim at all | Keeps their role and status | Is refused |
+
+Admitting or restoring someone also needs the provider to send
+`email_verified` exactly `true`. Group roles cannot be combined with
+`ARTIFACT_SERVER_OIDC_AUTO_ADMIT=true` or
+`ARTIFACT_SERVER_OIDC_ALLOWED_EMAIL_DOMAINS`; startup refuses the combination.
+
+Deactivation also ends the person's sessions and revokes their personal API
+keys. Someone deactivated this way returns as the same member when they rejoin
+a group. The bootstrap administrator email admits no one under the policy.
+
+A missing claim is not an empty list: a token without the claim tells the
+server nothing about groups, so it changes nothing. Make sure the claim reaches
+every token you want to change access.
+
+Two rules always win over the groups:
+
+- The last active administrator is never demoted or deactivated by groups.
+  They keep their role and can still sign in. Add someone else to the
+  administrator group, let them sign in once, and the next sign-in of the
+  former administrator applies their groups.
+- In local-owner mode, the local administrator never changes.
+
+The groups are the only source of admission, role, and reactivation. In
+**Settings → Members**, the page says so, and the server refuses admitting
+people, changing roles, and reactivating members (`409 IDENTITY_CONFLICT`).
+Renaming and deactivating still work. Deactivation cuts someone off at once,
+but if their groups still admit them, their next sign-in restores them; remove
+them from the groups to keep them out.
+
+An open browser session follows its member's current role, but the issuer is
+consulted only at sign-in and on MCP calls, so a group change reaches that
+session through the person's next sign-in or MCP call, or the next directory
+sync.
+
+The browser reads the claim from the ID token. MCP reads it from the access
+token, or from the userinfo response when the token carries no email and
+userinfo reports the claim. A claim that is present but is not a list of
+strings fails the sign-in as a provider error. Because MCP checks groups on
+every call, give the access token both the email and the groups claim; a lean
+token sends each call to userinfo.
+
+In Keycloak:
+
+1. Create the groups, for example `artifact-users` and `artifact-admins`, and
+   add people to them.
+2. In the client scope the Artifact Server client uses (the dedicated scope is
+   fine), add a mapper of type **Group Membership** with token claim name
+   `groups`, **Full group path** off, and **Add to ID token**,
+   **Add to access token**, and **Add to userinfo** on. With the full path on,
+   the claim says `/artifact-admins` and must be configured that way, and the
+   directory sync below cannot be used.
+3. Configure the server:
+
+   ```sh
+   ARTIFACT_SERVER_OIDC_MEMBER_GROUPS=artifact-users
+   ARTIFACT_SERVER_OIDC_ADMINISTRATOR_GROUPS=artifact-admins
+   ```
+
+`artifactserver config check` reports the active policy under
+`configuration.oidcGroupRoles`.
+
+### Sync members from a Keycloak directory
+
+Group roles act when someone signs in. To have members exist before their first
+sign-in, and to remove leavers without waiting for them to come back, also sync
+the Keycloak directory:
+
+```sh
+artifactserver maintenance sync-directory --once --mode external-storage
+```
+
+One pass reads every configured group completely, then makes the installation's
+human members match it:
+
+- each enabled user with a verified email in an administrator group becomes an
+  administrator, and in a member group a member;
+- missing people are admitted, deactivated ones are restored, and roles are
+  changed where they differ;
+- every other active member is deactivated, which ends their sessions and
+  revokes their personal API keys. Service API keys are not touched;
+- the last active administrator and the local-owner administrator are never
+  demoted or deactivated. The pass counts them as `retained`.
+
+The pass reads the whole directory before it writes anything, and it stops with
+a non-zero exit and changes nothing when:
+
+- a configured group does not exist or reports no members. A group that is
+  really empty must be removed from the configuration;
+- the token request or any admin request fails, times out, or redirects;
+- pages repeat members already read;
+- no enabled user with a verified email remains.
+
+Only an empty page ends a group's read, so a proxy that serves shorter pages
+cannot end it early. The sync never follows redirects, so its client secret
+reaches only the discovered token endpoint. A successful pass prints one JSON
+line:
+`{"groups":2,"directoryUsers":40,"admitted":1,"reactivated":0,"roleChanged":0,"deactivated":0,"retained":0,"unchanged":39,"skipped":0}`.
+Display names come from first and last name, else the username, else the email;
+an existing member keeps its display name. Synced members bind to their OIDC
+subject at their first sign-in, by verified email, exactly as other members do.
+
+| Setting | Helm value | Meaning |
+| --- | --- | --- |
+| `ARTIFACT_SERVER_OIDC_DIRECTORY_PROVIDER` | `identity.oidcDirectoryProvider` | `keycloak`, the only provider. The chart defaults it. |
+| `ARTIFACT_SERVER_OIDC_DIRECTORY_CLIENT_ID` | `identity.oidcDirectoryClientId` | The confidential client the sync authenticates as. |
+| `ARTIFACT_SERVER_OIDC_DIRECTORY_CLIENT_SECRET` or `_FILE` | `secret.keys.oidcDirectoryClientSecret` | Its client secret. |
+
+These settings require the group lists above, and the issuer must have the form
+`<base>/realms/<realm>`; the admin API is then `<base>/admin/realms/<realm>`.
+The sync obtains a token with the client-credentials grant at the issuer's
+discovered token endpoint.
+
+In Keycloak, create a separate client for the sync:
+
+1. Create an OpenID Connect client such as `artifact-server-directory` with
+   **Client authentication** on and **Service accounts roles** on. Turn off the
+   standard and direct-access flows; it never signs anyone in.
+2. Under **Service account roles**, assign only the `realm-management` client
+   roles `view-users` and `query-groups`.
+3. Store the client secret in the Kubernetes Secret and name its key in
+   `secret.keys.oidcDirectoryClientSecret`.
+
+The configured groups are looked up by exact name among top-level groups.
+
+The Helm chart enables the `<release>-sync-directory` CronJob as soon as
+`identity.oidcDirectoryClientId` is set. It runs every ten minutes by default
+(`directorySync.schedule`), never overlaps itself, and uses the same image,
+service account, security context, environment, and Secret mounts as the
+staging cleanup. Only this CronJob receives the directory client secret and
+the `ARTIFACT_SERVER_OIDC_DIRECTORY_*` settings; serving pods never do. It
+holds one Postgres connection while it runs, so raise
+`configuration.postgresConnectionBudget` by one. `config check` in the CronJob
+reports the directory under `configuration.oidcDirectory`.
+
+A pass writes to storage directly. A server replica may keep serving a cached
+session for up to its authentication cache lifetime after the pass deactivates
+that member.
 
 ## Back up the installation
 

@@ -48,7 +48,7 @@ const toolCallResultSchema = z.object({
 });
 const uploadPlanSchema = z.object({
   authorization: z.object({
-    credential: z.literal("reuse_the_mcp_bearer_credential"),
+    credential: z.literal("upload_grant"),
     scheme: z.literal("Bearer"),
   }),
   method: z.literal("PUT"),
@@ -59,6 +59,11 @@ const uploadPlanSchema = z.object({
 const createUploadResultSchema = z.object({
   files: z.array(uploadPlanSchema).min(1),
   manifestDigest: z.string(),
+  uploadGrant: z.object({
+    expiresAt: z.string(),
+    scheme: z.literal("Bearer"),
+    token: z.string().startsWith("as_upg_"),
+  }),
   uploadId: z.string(),
 });
 const sourceBindingResultSchema = z.object({
@@ -202,6 +207,7 @@ describe("modern MCP HTTP", () => {
       "artifact_create_upload",
       "artifact_commit_upload",
       "artifact_set_visibility",
+      "artifact_set_review_mode",
       "artifact_set_tags",
       "artifact_restore_version",
       "artifact_delete",
@@ -281,6 +287,25 @@ describe("modern MCP HTTP", () => {
       method: "POST",
     });
     expect(oversized.status).toBe(413);
+
+    // The MCP SDK reads request bodies with its own limit since 2.1.0. A
+    // request just under the advertised upload-plan limit must still be read.
+    const nearLimit = await mcpRequest(
+      server,
+      installation.apiToken,
+      "tools/call",
+      {
+        arguments: {
+          padding: "x".repeat(
+            capabilities.publishing.maximumUploadPlanRequestBytes - 4_096,
+          ),
+        },
+        name: "artifact_capabilities",
+      },
+      {"Mcp-Name": "artifact_capabilities"},
+    );
+    expect(nearLimit.status).toBe(200);
+    expect(await nearLimit.json()).toMatchObject({jsonrpc: "2.0"});
 
     const officialClient = new Client(
       {name: "artifact-server-official-client-test", version: "1"},
@@ -403,6 +428,7 @@ describe("modern MCP HTTP", () => {
     const filePlan = upload.files[0];
     if (filePlan === undefined) throw new Error("The MCP upload plan has no file.");
 
+    // An API key still authorizes the file PUT; the grant is not the only way.
     const uploaded = await fetch(filePlan.uploadUrl, {
       body: bytes,
       headers: {Authorization: `Bearer ${installation.apiToken}`},
@@ -416,6 +442,7 @@ describe("modern MCP HTTP", () => {
         accessSetting: "account_required",
         kind: "new_artifact",
         name: "MCP publication proof",
+        reviewMode: "interact",
         tags: ["MCP", "Proof"],
       },
       uploadId: upload.uploadId,
@@ -446,6 +473,26 @@ describe("modern MCP HTTP", () => {
     );
     expect(replay.replayed).toBe(true);
     expect(replay.version.id).toBe(committed.version.id);
+
+    const modeArguments = {
+      artifactId: committed.artifact.id,
+      expectedCurrentVersionId: committed.version.id,
+      idempotencyKey: "mcp-review-mode-update-001",
+      reviewMode: "annotate",
+    };
+    expect(commitResult.structuredContent).toMatchObject({artifact: {reviewMode: "interact"}});
+    const changedMode = await callTool(server, installation.apiToken, {
+      arguments: modeArguments,
+      name: "artifact_set_review_mode",
+    });
+    expect(changedMode.isError).not.toBe(true);
+    expect(changedMode.structuredContent).toMatchObject({
+      artifact: {reviewMode: "annotate"}, replayed: false, version: {id: committed.version.id},
+    });
+    expect((await callTool(server, installation.apiToken, {
+      arguments: modeArguments,
+      name: "artifact_set_review_mode",
+    })).structuredContent).toMatchObject({artifact: {reviewMode: "annotate"}, replayed: true});
 
     const detailsResult = await callTool(server, installation.apiToken, {
       arguments: {artifactId: committed.artifact.id},
@@ -555,7 +602,6 @@ describe("modern MCP HTTP", () => {
     );
     await uploadMcpFiles(
       updatedUpload,
-      installation.apiToken,
       new Map([
         ["assets/data.bin", assetBytes],
         ["index.html", indexBytes],
@@ -1062,9 +1108,9 @@ function declaredMcpFile(
 
 async function uploadMcpFiles(
   upload: z.infer<typeof createUploadResultSchema>,
-  token: string,
   files: ReadonlyMap<string, Uint8Array>,
 ): Promise<void> {
+  const token = upload.uploadGrant.token;
   await Promise.all(upload.files.map(async (plan) => {
     const bytes = files.get(plan.path);
     if (bytes === undefined) {

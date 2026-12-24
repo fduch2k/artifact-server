@@ -40,6 +40,8 @@ export interface PreviewEntry {
 
 export interface PreviewActions {
   readonly downloadUrl: string | null;
+  readonly entryPath: string;
+  readonly onViewFiles: () => void;
   readonly onOpenRawArtifact: () => void;
   readonly opening: boolean;
 }
@@ -56,6 +58,8 @@ export interface ReviewFrameBindings {
     anchor: ReviewAnchor | null,
     path: string,
   ) => Promise<boolean>;
+  /** Counts requests to show the selected thread, so asking again scrolls again. */
+  readonly selectionRequest: number;
   readonly onUnanchoredChange: (threadIds: readonly string[]) => void;
   readonly readOnly: boolean;
   readonly selectedThreadId: string | null;
@@ -107,6 +111,7 @@ export function ReviewDocumentFrame({
     onAnnotateModeChange,
     onSelectAnnotation,
     onSubmitAnnotation,
+    selectionRequest,
     onUnanchoredChange,
     readOnly,
     selectedThreadId,
@@ -143,7 +148,9 @@ export function ReviewDocumentFrame({
         return;
       }
       if (message.type === "as-review-select") {
-        onSelectAnnotation(message.threadId);
+        if (message.threadId === null || annotations.some((item) =>
+          item.threadId === message.threadId && item.anchor !== null
+        )) onSelectAnnotation(message.threadId);
         return;
       }
       if (message.type === "as-review-unanchored") {
@@ -154,7 +161,7 @@ export function ReviewDocumentFrame({
         if (linkRelay && !suspended) onOpenLink?.(message.href);
         return;
       }
-      if (suspended || entryPath === null) return;
+      if (readOnly || suspended || entryPath === null || !initialisedRef.current) return;
       if (message.type === "as-review-annotate-mode-request") {
         onAnnotateModeChange(message.active);
         return;
@@ -182,6 +189,7 @@ export function ReviewDocumentFrame({
     onSubmitAnnotation,
     onUnanchoredChange,
     postToFrame,
+    readOnly,
     suspended,
   ]);
 
@@ -253,7 +261,7 @@ export function ReviewDocumentFrame({
       type: "as-review-focus",
       v: reviewProtocolVersion,
     });
-  }, [postToFrame, selectedThreadId]);
+  }, [postToFrame, selectedThreadId, selectionRequest]);
 
   return (
     <>
@@ -297,9 +305,8 @@ function StalledEntryNotice({
         <strong>This page has not finished loading</strong>
         <p>
           <code>{path}</code> is still loading after {stalledEntryTimeoutMs / 1_000} seconds.
-          Review runs pages in a sandbox without workers or embedded frames,
-          and their storage lasts only one load, so a page that needs more may
-          never finish here.
+          Review runs pages in a sandbox without workers, and their storage
+          lasts only one load, so a page that needs more may never finish here.
         </p>
       </div>
       <div className="as-preview-stalled__actions">
@@ -378,32 +385,42 @@ export function TerminalPreviewState({
 }) {
   return (
     <div className="as-preview-state as-preview-state--terminal" data-tone="error" role="alert">
-      <span aria-hidden="true" className="as-preview-state__mark" />
       <h3>{title}</h3>
       <p>{description}</p>
       <dl className="as-preview-state__details">
         <div><dt>Path</dt><dd><code>{path}</code></dd></div>
-        <div><dt>Type</dt><dd><code>{mediaType}</code></dd></div>
+        {size === null ? null : <div><dt>Type</dt><dd><code>{mediaType}</code></dd></div>}
         {size === null ? null : (
           <div><dt>Size</dt><dd>{formatBytes(size)}</dd></div>
         )}
       </dl>
       <div className="as-preview-state__actions">
         {onRetry === undefined ? null : (
-          <button className="as-button" onClick={onRetry} type="button">Retry preview</button>
+          <button className="as-button as-button--primary" onClick={onRetry} type="button">Retry preview</button>
+        )}
+        {actions.downloadUrl === null ? (
+          <button className="as-button as-button--primary" onClick={actions.onViewFiles} type="button">View files</button>
+        ) : (
+          <a
+            className={onRetry === undefined ? "as-button as-button--primary" : "as-button as-button--secondary"}
+            download
+            href={actions.downloadUrl}
+          >
+            Download file
+          </a>
         )}
         <button
-          className="as-button as-button--primary"
+          aria-description={`Opens the entry file ${actions.entryPath} in a new tab without Review controls`}
+          className="as-button"
           disabled={actions.opening}
           onClick={actions.onOpenRawArtifact}
+          title="Open the entry file in a new tab"
           type="button"
         >
           <HugeiconsIcon aria-hidden="true" icon={ExternalLinkIcon} strokeWidth={1.8} />
           {actions.opening ? "Opening…" : "Open raw artifact"}
+          {actions.entryPath === path ? null : <span>({actions.entryPath})</span>}
         </button>
-        {actions.downloadUrl === null ? null : (
-          <a className="as-button" download href={actions.downloadUrl}>Download file</a>
-        )}
       </div>
     </div>
   );

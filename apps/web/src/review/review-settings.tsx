@@ -1,19 +1,22 @@
+import {useState} from "react";
 import {ArrowLeft01Icon, Moon02Icon, Sun03Icon} from "@hugeicons/core-free-icons";
 import {HugeiconsIcon} from "@hugeicons/react";
 
 import {api, type Project, type Session} from "@/api/client";
 import {StatePanel} from "@/components/product";
 import {Button, ButtonLink} from "@/components/ui/button";
+import {NativeSelect, NativeSelectOptGroup, NativeSelectOption} from "@/components/ui/native-select";
 import {ArtifactMark} from "./artifact-mark.tsx";
-import {parseSettingsRoute, type SettingsRoute} from "./review-routes.ts";
+import {forgetReview, parseSettingsRoute, reviewDestination, type SettingsRoute} from "./review-routes.ts";
 import {AgentsScreen} from "./settings-agents.tsx";
 import {ApiKeysScreen} from "./settings-api-keys.tsx";
 import {McpScreen} from "./settings-mcp.tsx";
 import {MembersScreen} from "./settings-members.tsx";
-import {PersonalApiKeysScreen} from "./settings-personal-api-keys.tsx";
 import {SettingsProject, SettingsProjects} from "./settings-projects.tsx";
 import {PublicLinksScreen} from "./settings-public-links.tsx";
 import {WebmcpScreen} from "./settings-webmcp.tsx";
+import "./review-settings.css";
+import "./review-public-links.css";
 
 interface ReviewSettingsProps {
   readonly onProjectsChanged: () => Promise<readonly Project[]>;
@@ -39,18 +42,49 @@ export function ReviewSettings({
     || principal.capabilities.includes("project:manage");
   const administrator = directHuman
     && principal.membershipRole === "administrator";
-  const reviewHref = readReturnToReview();
+  const {href, context} = reviewDestination(principal.id, projects);
+  const [leaving, setLeaving] = useState(false);
+  const [signOutError, setSignOutError] = useState(false);
+  const signOut = async () => {
+    if (leaving) return;
+    setLeaving(true);
+    setSignOutError(false);
+    try {
+      await api.logout();
+      forgetReview();
+      window.location.assign("/review");
+    } catch {
+      setSignOutError(true);
+      setLeaving(false);
+    }
+  };
+  const groups = settingsGroups({administrator, canManageProjects, directHuman});
 
   return (
     <div className="as-settings">
       <header className="as-settings__header">
         <div className="as-settings__header-inner">
-          <a aria-label="Artifact Server" className="as-settings__brand" href={reviewHref}>
+          <a aria-label="Artifact Server" className="as-settings__brand" href={href}>
             <span className="as-settings__brand-mark">
               <ArtifactMark className="as-settings__mark" />
             </span>
             <span className="as-settings__brand-label">Settings</span>
           </a>
+          <ButtonLink
+            aria-describedby={context === null ? undefined : "review-context"}
+            className="as-settings__return"
+            href={href}
+            size="sm"
+            variant="outline"
+          >
+            <HugeiconsIcon data-icon="inline-start" icon={ArrowLeft01Icon} strokeWidth={1.8} />
+            Back to review
+          </ButtonLink>
+          {context === null ? null : (
+            <span className="as-settings__context" id="review-context" title={context}>
+              <bdi>{context}</bdi>
+            </span>
+          )}
           <div className="as-settings__header-actions">
             <button
               aria-label={theme === "moon" ? "Use light theme" : "Use dark theme"}
@@ -59,54 +93,19 @@ export function ReviewSettings({
               title={theme === "moon" ? "Use light theme" : "Use dark theme"}
               type="button"
             >
-              <HugeiconsIcon icon={theme === "moon" ? Sun03Icon : Moon02Icon} strokeWidth={1.8} />
+              <HugeiconsIcon aria-hidden="true" icon={theme === "moon" ? Sun03Icon : Moon02Icon} size={16} strokeWidth={1.8} />
             </button>
-            <ButtonLink href={reviewHref} size="sm" variant="outline">
-              <HugeiconsIcon data-icon="inline-start" icon={ArrowLeft01Icon} strokeWidth={1.8} />
-              Back to review
-            </ButtonLink>
-            <Button
-              onClick={() => void api.logout().finally(() => window.location.assign("/review"))}
-              size="sm"
-              variant="ghost"
-            >
-              Sign out
+            <Button aria-busy={leaving} disabled={leaving} onClick={() => void signOut()} size="sm" variant="ghost">
+              {leaving ? "Leaving…" : "Sign out"}
             </Button>
           </div>
         </div>
+        {signOutError ? (
+          <p className="as-settings__sign-out-error" role="alert">Couldn’t confirm sign out. Try again.</p>
+        ) : null}
       </header>
       <div className="as-settings__layout">
-        <nav aria-label="Settings" className="as-settings__nav">
-          <p>Settings</p>
-          {canManageProjects ? (
-            <SettingsLink active={route.kind === "projects" || route.kind === "project"} href="/review/settings/projects">
-              Projects
-            </SettingsLink>
-          ) : null}
-          {directHuman ? (
-            <SettingsLink active={route.kind === "agents"} href="/review/settings/agents">
-              Agents
-            </SettingsLink>
-          ) : null}
-          <SettingsLink active={route.kind === "mcp"} href="/review/settings/mcp">
-            MCP
-          </SettingsLink>
-          <SettingsLink active={route.kind === "webmcp"} href="/review/settings/webmcp">
-            WebMCP
-          </SettingsLink>
-          {directHuman ? (
-            <SettingsLink active={route.kind === "personalApiKeys"} href="/review/settings/personal-api-keys">
-              Personal API keys
-            </SettingsLink>
-          ) : null}
-          {administrator ? (
-            <>
-              <SettingsLink active={route.kind === "members"} href="/review/settings/members">Members</SettingsLink>
-              <SettingsLink active={route.kind === "apiKeys"} href="/review/settings/api-keys">API keys</SettingsLink>
-              <SettingsLink active={route.kind === "publicLinks"} href="/review/settings/public-links">Public links</SettingsLink>
-            </>
-          ) : null}
-        </nav>
+        <SettingsNavigation administrator={administrator} groups={groups} route={route} />
         <main className="as-settings__content" id="main-content">
           <SettingsContent
             administrator={administrator}
@@ -116,6 +115,7 @@ export function ReviewSettings({
             projects={projects}
             route={route}
             session={session}
+            viewerId={principal.id}
           />
         </main>
       </div>
@@ -131,6 +131,7 @@ function SettingsContent({
   projects,
   route,
   session,
+  viewerId,
 }: {
   readonly administrator: boolean;
   readonly canManageProjects: boolean;
@@ -139,6 +140,7 @@ function SettingsContent({
   readonly projects: readonly Project[];
   readonly route: SettingsRoute;
   readonly session: Session;
+  readonly viewerId: string;
 }) {
   if (route.kind === "notFound") {
     return (
@@ -188,28 +190,23 @@ function SettingsContent({
   if (route.kind === "agents") {
     // Agents connect through keys; forgetting one is done from a person's session.
     if (!directHuman) return <AgentsNeedSession />;
-    return (
-      <AgentsScreen
-        administrator={administrator}
-        principalId={session.principal.id}
-      />
-    );
+    return <AgentsScreen administrator={administrator} principalId={viewerId} />;
   }
   if (route.kind === "webmcp") return <WebmcpScreen />;
-  if (route.kind === "personalApiKeys") {
+  if (opensPersonalKeys(route, administrator)) {
     // A key cannot list or mint keys: only the person's own session can.
     if (!directHuman) return <PersonalKeysNeedSession />;
     return (
-      <PersonalApiKeysScreen
-        maxLifetimeDays={personalApiKeys?.maxLifetimeDays ?? null}
-        principalId={session.principal.id}
+      <ApiKeysScreen
+        key="personal"
+        personal={{maxLifetimeDays: personalApiKeys?.maxLifetimeDays ?? null}}
       />
     );
   }
   if (!administrator) return <AdministratorPermissionRequired />;
   switch (route.kind) {
     case "members":
-      return <MembersScreen />;
+      return <MembersScreen viewerId={viewerId} />;
     case "apiKeys":
       return <ApiKeysScreen />;
     case "publicLinks":
@@ -218,19 +215,108 @@ function SettingsContent({
   return <AdministratorPermissionRequired />;
 }
 
-function SettingsLink({
-  active,
-  children,
-  href,
+/** Members have only their own keys, so the installation address opens those. */
+function opensPersonalKeys(route: SettingsRoute, administrator: boolean): boolean {
+  return route.kind === "personalApiKeys" || (route.kind === "apiKeys" && !administrator);
+}
+
+interface SettingsGroup {
+  readonly title: string;
+  readonly links: readonly {
+    readonly href: string;
+    readonly label: string;
+    readonly route: SettingsRoute["kind"];
+  }[];
+}
+
+function settingsGroups({
+  administrator, canManageProjects, directHuman,
 }: {
-  readonly active: boolean;
-  readonly children: React.ReactNode;
-  readonly href: string;
+  readonly administrator: boolean;
+  readonly canManageProjects: boolean;
+  readonly directHuman: boolean;
+}): readonly SettingsGroup[] {
+  const groups: SettingsGroup[] = [];
+  if (canManageProjects) {
+    groups.push({
+      title: "Workspace",
+      links: [{label: "Projects", href: "/review/settings/projects", route: "projects"}],
+    });
+  }
+  if (administrator) {
+    groups.push({
+      title: "Installation",
+      links: [
+        {label: "Members", href: "/review/settings/members", route: "members"},
+        {label: "API keys", href: "/review/settings/api-keys", route: "apiKeys"},
+        {label: "Public links", href: "/review/settings/public-links", route: "publicLinks"},
+      ],
+    });
+  }
+  if (directHuman) {
+    groups.push({
+      title: "Personal",
+      links: [
+        {label: "Personal API keys", href: "/review/settings/personal-api-keys", route: "personalApiKeys"},
+      ],
+    });
+  }
+  groups.push({
+    title: "Connections",
+    links: [
+      ...(directHuman
+        ? [{label: "Agents", href: "/review/settings/agents", route: "agents"} as const]
+        : []),
+      {label: "MCP", href: "/review/settings/mcp", route: "mcp"},
+      {label: "WebMCP", href: "/review/settings/webmcp", route: "webmcp"},
+    ],
+  });
+  return groups;
+}
+
+function SettingsNavigation({administrator, groups, route}: {
+  readonly administrator: boolean;
+  readonly groups: readonly SettingsGroup[];
+  readonly route: SettingsRoute;
 }) {
+  const selected = route.kind === "project"
+    ? "projects"
+    : opensPersonalKeys(route, administrator) ? "personalApiKeys" : route.kind;
+  const links = groups.flatMap((group) => group.links);
+  const active = links.find((link) => link.route === selected);
   return (
-    <a aria-current={active ? "page" : undefined} data-active={active} href={href}>
-      {children}
-    </a>
+    <nav aria-label="Settings" className="as-settings__nav">
+      <NativeSelect
+        aria-label="Settings section"
+        className="as-settings__picker"
+        onChange={(event) => {
+          const next = links.find((link) => link.href === event.currentTarget.value);
+          if (next !== undefined) window.location.assign(next.href);
+        }}
+        value={route.kind === "project" ? "" : active?.href ?? ""}
+      >
+        {active === undefined || route.kind === "project" ? (
+          <NativeSelectOption disabled value="">
+            {route.kind === "project" ? "Project settings" : "Choose a section"}
+          </NativeSelectOption>
+        ) : null}
+        {groups.map(({title, links: items}) => (
+          <NativeSelectOptGroup key={title} label={title}>
+            {items.map((item) => <NativeSelectOption key={item.href} value={item.href}>{item.label}</NativeSelectOption>)}
+          </NativeSelectOptGroup>
+        ))}
+      </NativeSelect>
+      {groups.map(({title, links: items}) => (
+        <div className="as-settings__group" key={title}>
+          <h2>{title}</h2>
+          {items.map((item) => (
+            <a aria-current={item === active ? "page" : undefined} href={item.href} key={item.href}>
+              {item.label}
+            </a>
+          ))}
+        </div>
+      ))}
+    </nav>
   );
 }
 
@@ -264,15 +350,8 @@ function AgentsNeedSession() {
 function AdministratorPermissionRequired() {
   return (
     <StatePanel
-      description="Only an installation administrator can manage members, API keys, and public links."
+      description="Only an installation administrator can open this section."
       title="Administrator permission required"
     />
   );
-}
-
-function readReturnToReview(): string {
-  const stored = window.sessionStorage.getItem("artifact-review-return-url");
-  return stored?.startsWith("/review") && !stored.startsWith("/review/settings")
-    ? stored
-    : "/review";
 }

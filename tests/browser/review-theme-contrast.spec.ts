@@ -28,8 +28,9 @@ test.describe("Review theme contrast", () => {
           + `&artifact=${published.body.artifact.id}&version=${published.body.version.id}`,
       );
       await page.getByRole("tab", {name: "Comments"}).click();
+      await page.getByRole("button", {name: "Add a comment"}).click();
       // An empty composer disables its button, and contrast checks skip disabled controls.
-      await page.getByLabel("Add a comment").fill("Readable in both themes.");
+      await page.getByRole("textbox", {name: "Add a comment"}).fill("Readable in both themes.");
       const post = page.getByRole("button", {exact: true, name: "Post comment"});
       await expect(post).toBeEnabled();
 
@@ -69,6 +70,12 @@ async function expectReadableButtons(page: Page): Promise<void> {
     return label === foreground && label !== paint(getComputedStyle(document.body).color);
   })).toBe(true);
 
+  // A theme change fades button colors; measure the colors a reader ends up with.
+  await page.evaluate(async () => {
+    await Promise.allSettled(document.getAnimations()
+      .filter((animation) => animation instanceof CSSTransition)
+      .map(({finished}) => finished));
+  });
   const contrast = await new AxeBuilder({page})
     .include("[data-slot='button']")
     .withRules(["color-contrast"])

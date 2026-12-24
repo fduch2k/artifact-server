@@ -102,7 +102,7 @@ export function composeToolResultNudge(
  * The `structuredContent` field a nudge travels in. Claude Code hands its
  * model only the serialized `structuredContent` of a result that has one and
  * drops every content item, so a nudge must live inside the structured value
- * to be seen there (ADR 0041). Every nudged tool's output schema declares
+ * to be seen there (ADR 0141). Every nudged tool's output schema declares
  * this field as optional, so schema-validating clients accept it.
  */
 export const nudgeField = "nudge";

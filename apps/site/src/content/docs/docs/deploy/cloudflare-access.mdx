@@ -62,6 +62,8 @@ Add the non-secret OIDC settings and a non-secret reference for the client secre
 
 Use the exact issuer from Cloudflare's configuration endpoint. Do not copy the client secret into the JSON file.
 
+To admit the people that the Access policy allows on their first sign-in, add `"oidcAutoAdmit": true`. To accept only some email domains, add an `oidcAllowedEmailDomains` array. Automatic admission needs an ID token whose `email_verified` claim is `true`. Check that your Access identity provider sends it before you rely on this setting. [Read the admission rules →](/docs/members-and-api-keys/#admit-members-automatically-with-oidc)
+
 Resolve the referenced secret into the deployment process environment without
 printing it or adding it to shell history:
 
@@ -74,6 +76,8 @@ In CI, load the same variable from the approved secret manager. Do not commit
 the value or paste it into an issue.
 
 Do not include `workosClientId`, `workosIssuer`, or `workosApiKeySecretRef` in the same deployment. One installation uses one browser-login provider.
+
+An Artifact Server browser session lasts 12 hours by default. To sign people in less often, set `sessionLifetimeHours` to an integer from 1 through 720. The session is absolute. It ends at that time even while the person is active, because use does not extend it and there is no idle timeout. Signing out ends it sooner. When the session ends, Artifact Server sends the browser back through Cloudflare Access. Access skips the login prompt while its own session is still valid, so set the Access application's session duration to the same length or longer.
 
 Run the normal Cloudflare lifecycle commands:
 

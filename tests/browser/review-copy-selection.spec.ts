@@ -32,7 +32,7 @@ interface OpenReview {
 
 test.describe("Review text selection", () => {
   for (const mode of ["annotate", "interact"] as const) {
-    test(`CMT-024-B CMT-024-F: a text selection in ${mode} mode offers Copy and Comment and copies what was selected`, async ({browser}) => {
+    test(`CMT-124-B CMT-124-F: a text selection in ${mode} mode offers Copy and Comment and copies what was selected`, async ({browser}) => {
       const fixture = await startBrowserFixture(browser);
       try {
         const review = await openReview(fixture, mode);
@@ -77,7 +77,7 @@ test.describe("Review text selection", () => {
       }
     });
 
-    test(`CMT-024-B: a text selection in ${mode} mode starts a comment from Comment or the first typed character`, async ({browser}) => {
+    test(`CMT-124-B: a text selection in ${mode} mode starts a comment from Comment or the first typed character`, async ({browser}) => {
       const fixture = await startBrowserFixture(browser);
       try {
         const review = await openReview(fixture, mode);
@@ -109,7 +109,7 @@ test.describe("Review text selection", () => {
       }
     });
 
-    test(`CMT-024-B: Looks good on a text selection in ${mode} mode saves a one-click comment on it (ADR 0046)`, async ({browser}) => {
+    test(`CMT-124-B: Looks good on a text selection in ${mode} mode saves a one-click comment on it (ADR 0146)`, async ({browser}) => {
       const fixture = await startBrowserFixture(browser);
       try {
         const review = await openReview(fixture, mode);
@@ -129,7 +129,7 @@ test.describe("Review text selection", () => {
     });
   }
 
-  test("CMT-024-B: every control on the selection toolbar stands out from the toolbar in the dark and light themes", async ({browser}) => {
+  test("CMT-124-B: every control on the selection toolbar stands out from the toolbar in the dark and light themes", async ({browser}) => {
     const fixture = await startBrowserFixture(browser);
     try {
       const review = await openReview(fixture, "annotate");
@@ -146,7 +146,7 @@ test.describe("Review text selection", () => {
     }
   });
 
-  test("CMT-024-F: a click in Annotate mode still opens the composer on the clicked element", async ({browser}) => {
+  test("CMT-124-F: a click in Annotate mode still opens the composer on the clicked element", async ({browser}) => {
     const fixture = await startBrowserFixture(browser);
     try {
       const review = await openReview(fixture, "annotate");
@@ -180,9 +180,9 @@ async function openReview(fixture: BrowserFixture, mode: ReviewMode): Promise<Op
   const preview = reviewFrame.frameLocator("iframe");
   await expect(preview.locator("#first")).toBeVisible();
   if (mode === "interact") {
-    await fixture.page.getByRole("button", {name: /^Annotate mode:/u}).click();
-    await expect(fixture.page.getByRole("button", {name: /^Interact mode:/u}))
-      .toHaveAttribute("aria-pressed", "false");
+    await fixture.page.getByRole("button", {name: "Interact mode"}).click();
+    await expect(fixture.page.getByRole("button", {name: "Interact mode"}))
+      .toHaveAttribute("aria-pressed", "true");
   }
   return {artifactId: published.body.artifact.id, preview, reviewFrame};
 }

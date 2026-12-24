@@ -15,6 +15,7 @@ import {
   type ProjectManagementFailure,
   ProjectManagementService,
 } from "./project-management.js";
+import {ArtifactVisibilityService} from "./artifact-visibility.js";
 import {
   agentArtifactScope,
   agentCanReadArtifact,
@@ -22,7 +23,6 @@ import {
   type AgentOwner,
   agentReceivesWork,
 } from "../core/agent-reach.js";
-import {restrictedArtifactScope} from "../core/artifact-visibility.js";
 import {
   AgentDispatchNotFound,
   AgentNotFound,
@@ -333,6 +333,7 @@ export class AgentDispatchService extends Context.Service<
     AgentDispatchService,
     never,
     | ArtifactManagementService
+    | ArtifactVisibilityService
     | AuthorizationService
     | InstallationAccessService
     | ProjectManagementService
@@ -345,6 +346,7 @@ export class AgentDispatchService extends Context.Service<
           artifacts: yield* ArtifactManagementService,
           authorization: yield* AuthorizationService,
           projects: yield* ProjectManagementService,
+          visibility: yield* ArtifactVisibilityService,
         });
       }),
     );
@@ -358,11 +360,13 @@ interface AgentDispatchCollaborators {
   readonly artifacts: ArtifactManagementService["Service"];
   readonly authorization: AuthorizationOperations;
   readonly projects: ProjectManagementService["Service"];
+  /** Narrows threads to the artifacts the sender may see. */
+  readonly visibility: ArtifactVisibilityService["Service"];
 }
 
 function makeAgentDispatchService(
   dependencies: AgentDispatchDependencies,
-  {access, artifacts, authorization, projects}: AgentDispatchCollaborators,
+  {access, artifacts, authorization, projects, visibility}: AgentDispatchCollaborators,
 ): AgentDispatchOperations {
   const now = Effect.fn("AgentDispatchService.now")(function*() {
     return DateTime.formatIso(yield* dependencies.clock.now);
@@ -577,7 +581,7 @@ function makeAgentDispatchService(
   );
 
   /**
-   * Forget one registered agent (ADR 0042). Its owner, through their own
+   * Forget one registered agent (ADR 0142). Its owner, through their own
    * session or any of their keys holding agent:connect, and an administrator
    * may; anyone else is told the agent does not exist, as for a missing one.
    * An agent still holding a queued, claimed, or delivered dispatch stays.
@@ -709,7 +713,8 @@ function makeAgentDispatchService(
         note,
         projectId: project.id,
         recipientScope: agentArtifactScope(owner),
-        restrictedScope: restrictedArtifactScope(command.principal),
+        // Threads of artifacts the sender cannot see count as unknown threads.
+        restrictedScope: visibility.listingScope(command.principal),
         sender: dispatchSender(command.principal),
         threadIds,
       });

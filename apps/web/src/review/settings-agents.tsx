@@ -17,7 +17,7 @@ import {errorMessage, formatRelativeTime} from "@/lib/presentation";
 
 /**
  * The installation's registered agents, and removal of the ones the signed-in
- * person may forget: their own, or any agent for an administrator (ADR 0042).
+ * person may forget: their own, or any agent for an administrator (ADR 0142).
  */
 export function AgentsScreen({
   administrator,

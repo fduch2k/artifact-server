@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 const accessSettingSchema = z.enum(["account_required", "public_link", "restricted"]);
+const reviewModeSchema = z.enum(["annotate", "interact"]);
 const membershipRoleSchema = z.enum(["administrator", "member"]);
 const principalKindSchema = z.enum(["human", "service"]);
 const capabilitySchema = z.enum([
@@ -70,7 +71,7 @@ const deploymentCapabilitiesSchema = z.object({
   agentSkill: z.string().default(defaultAgentSkillSource),
   gitHistory: gitHistoryCapabilitySchema.default(disabledGitHistoryCapability),
   linkedArtifacts: z.boolean(),
-  /** A person's session manages only the artifacts they own (ADR 0038). */
+  /** A person's session manages only the artifacts they own (ADR 0138). */
   ownerScopedManagement: z.boolean().default(false),
   /** Members may issue their own owner-scoped API keys up to this lifetime. */
   personalApiKeys: z.object({
@@ -154,6 +155,7 @@ const artifactSchema = z.object({
   id: z.string(),
   name: z.string(),
   projectId: z.string(),
+  reviewMode: reviewModeSchema.default("annotate"),
   tags: z.array(z.string()),
 });
 
@@ -254,6 +256,7 @@ const apiErrorBodySchema = z.object({
 const noContentStatuses = new Set([204, 205]);
 
 export type AccessSetting = z.infer<typeof accessSettingSchema>;
+export type ReviewMode = z.infer<typeof reviewModeSchema>;
 export type DeploymentCapabilities = z.infer<typeof deploymentCapabilitiesSchema>;
 export type SourceFreshness = z.infer<typeof sourceFreshnessSchema>;
 export type SourceBinding = z.infer<typeof sourceBindingSchema>;
@@ -366,6 +369,7 @@ export interface ArtifactAction {
   readonly action:
     | "capture"
     | "change_access"
+    | "change_review_mode"
     | "change_tags"
     | "comment_create"
     | "comment_delete"
@@ -467,6 +471,7 @@ const actionSchema: z.ZodType<ArtifactAction> = z.object({
   action: z.enum([
     "capture",
     "change_access",
+    "change_review_mode",
     "change_tags",
     "comment_create",
     "comment_delete",
@@ -1107,15 +1112,32 @@ export const api = {
     projectId: string,
     artifactId: string,
     expectedCurrentVersionId: string,
+    expectedAccessSetting: AccessSetting,
     accessSetting: AccessSetting,
     idempotencyKey: string,
   ) => request(
     artifactStateSchema.extend({ warning: z.string().nullable() }),
     `/api/v1/artifacts/${encodeURIComponent(artifactId)}/access?${projectQuery(projectId)}`,
     {
-      body: JSON.stringify({ accessSetting, expectedCurrentVersionId }),
+      body: JSON.stringify({ accessSetting, expectedAccessSetting, expectedCurrentVersionId }),
       headers: mutationHeaders(idempotencyKey),
       method: "PATCH",
+    },
+  ),
+  /** Hand one artifact to another active member. Administrators only. */
+  transferOwnership: (
+    projectId: string,
+    artifactId: string,
+    expectedCurrentVersionId: string,
+    ownerPrincipalId: string,
+    idempotencyKey: string,
+  ) => request(
+    artifactStateSchema,
+    `/api/v1/artifacts/${encodeURIComponent(artifactId)}/owner?${projectQuery(projectId)}`,
+    {
+      body: JSON.stringify({ expectedCurrentVersionId, ownerPrincipalId }),
+      headers: mutationHeaders(idempotencyKey),
+      method: "PUT",
     },
   ),
   changeTags: (
@@ -1396,9 +1418,12 @@ export const api = {
     { headers: mutationHeaders(), method: "POST" },
   ).then(({ dispatch }) => dispatch),
   members: () => request(
-    z.object({ members: z.array(memberSchema) }),
+    z.object({
+      members: z.array(memberSchema),
+      membershipSource: z.enum(["administrators", "issuer-groups"]),
+    }),
     "/api/v1/members",
-  ).then(({ members }) => members),
+  ),
   memberDirectory: () => request(
     z.object({ members: z.array(memberDirectoryEntrySchema) }),
     "/api/v1/member-directory",
@@ -1440,6 +1465,29 @@ export const api = {
     z.object({ member: memberSchema }),
     `/api/v1/members/${encodeURIComponent(memberId)}/deactivate`,
     { headers: mutationHeaders(), method: "POST" },
+  ).then(({ member }) => member),
+  activateMember: (memberId: string) => request(
+    z.object({ member: memberSchema }),
+    `/api/v1/members/${encodeURIComponent(memberId)}/activate`,
+    { headers: mutationHeaders(), method: "POST" },
+  ).then(({ member }) => member),
+  updateMemberDisplayName: (memberId: string, displayName: string) => request(
+    z.object({ member: memberSchema }),
+    `/api/v1/members/${encodeURIComponent(memberId)}`,
+    {
+      body: JSON.stringify({ displayName }),
+      headers: mutationHeaders(),
+      method: "PATCH",
+    },
+  ).then(({ member }) => member),
+  setMemberRole: (memberId: string, role: "administrator" | "member") => request(
+    z.object({ member: memberSchema }),
+    `/api/v1/members/${encodeURIComponent(memberId)}/role`,
+    {
+      body: JSON.stringify({ role }),
+      headers: mutationHeaders(),
+      method: "POST",
+    },
   ).then(({ member }) => member),
   apiKeys: () => request(
     z.object({ apiKeys: z.array(apiKeySchema) }),

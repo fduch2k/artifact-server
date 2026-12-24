@@ -1,7 +1,7 @@
 import {expect, type Browser, type BrowserContext, type Page} from "@playwright/test";
 
 import type {PersonalApiKeyPolicy} from "../../src/core/installation-identity.js";
-
+import type {Clock} from "../../src/core/ports.js";
 import {
   createTestInstallation,
   removeTestInstallation,
@@ -22,14 +22,17 @@ export async function startBrowserFixture(
   browser: Browser,
   options: {
     readonly agentSkillSource?: string;
+    readonly clock?: Clock;
+    readonly hasTouch?: boolean;
     readonly personalApiKeyPolicy?: PersonalApiKeyPolicy;
     readonly timezoneId?: string;
   } = {},
 ): Promise<BrowserFixture> {
-  const {agentSkillSource, personalApiKeyPolicy, ...contextOptions} = options;
+  const {agentSkillSource, clock, personalApiKeyPolicy, ...contextOptions} = options;
   const installation = await createTestInstallation();
   const serverOptions: Parameters<typeof startTestServer>[1] = {};
   if (agentSkillSource !== undefined) Object.assign(serverOptions, {agentSkillSource});
+  if (clock !== undefined) Object.assign(serverOptions, {clock});
   if (personalApiKeyPolicy !== undefined) Object.assign(serverOptions, {personalApiKeyPolicy});
   const server = await startTestServer(installation, serverOptions);
   const context = await browser.newContext(contextOptions);
@@ -68,7 +71,8 @@ export async function browserStorage(page: Page): Promise<{
     indexedDatabaseNames: (await indexedDB.databases())
       .map((database) => database.name)
       .filter((name): name is string => name !== undefined),
-    localStorageKeys: Object.keys(localStorage),
+    // Browsers enumerate the same stored preferences in different orders.
+    localStorageKeys: Object.keys(localStorage).toSorted(),
     sessionStorageKeys: Object.keys(sessionStorage),
   }));
 }
