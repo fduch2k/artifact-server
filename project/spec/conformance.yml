@@ -3624,7 +3624,7 @@ requirements:
       failure: {id: DSP-115-F, description: "Sends to the agent of a member without access and to a service key's agent are refused with INVALID_DISPATCH, a bundle mixing a readable and an unreadable thread is refused whole and leaves both threads open and sendable, readers who cannot see the artifact get ARTIFACT_NOT_FOUND for its agent listing, and after deactivation a former member's agent leaves every listing and a send to it is AGENT_NOT_FOUND."}
     deployments: *all
     status: implementing
-    proof_gap: DSP-115-B and DSP-115-F run against the local SQLite server with administrator-issued member keys, and the Review half runs in Chromium in local-owner mode. The Postgres refusal is covered by an external-storage runtime case not run on this machine (no Docker); D1 shares the SQLite check but has no restricted-artifact dispatch test. Not checked live on devhub with a second member.
+    proof_gap: DSP-115-B and DSP-115-F run against the local SQLite server with administrator-issued member keys, and the Review half runs in Chromium in local-owner mode. The Postgres refusal is covered by an external-storage runtime case not run on this machine (no Docker); D1 shares the SQLite check but has no restricted-artifact dispatch test. Not checked on a live team deployment with a second member.
     depends_on: [DSP-003, DSP-010, AUTH-133, AUTH-136]
     evidence: []
 

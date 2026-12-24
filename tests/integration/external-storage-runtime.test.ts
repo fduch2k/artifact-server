@@ -363,7 +363,8 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
       await database.run(Effect.gen(function*() {
         const sql = yield* SqlClient;
         yield* sql.withTransaction(Effect.gen(function*() {
-          // Migration 14 (artifact owners) follows review mode, so roll it back first.
+          // Migrations 15 (grants) and 14 (owners) follow review mode, so roll them back first.
+          yield* sql.unsafe("DROP TABLE artifact_grants");
           yield* sql.unsafe("DROP INDEX artifacts_project_owner_active_created");
           yield* sql.unsafe("ALTER TABLE artifacts DROP COLUMN owner_principal_id, DROP COLUMN restricted");
           yield* sql.unsafe("ALTER TABLE idempotency_records DROP COLUMN restricted");
