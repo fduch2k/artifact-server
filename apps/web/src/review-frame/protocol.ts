@@ -106,23 +106,6 @@ export type ReviewAnchor = z.infer<typeof reviewAnchorSchema>;
 export type ReviewInit = Extract<HostMessage, {type: "as-review-init"}>;
 export type ReviewTheme = Extract<HostMessage, {type: "as-review-theme"}>;
 
-/**
- * A link click inside a generated Markdown document: an ordinary web or mail
- * address to open in a new tab, or another file in the same version.
- */
-export const reviewLinkSchema = z.discriminatedUnion("kind", [
-  z.object({
-    href: z.string().max(4096).refine(isOpenableUrl),
-    kind: z.literal("external"),
-  }).strict(),
-  z.object({
-    kind: z.literal("path"),
-    path: z.string().min(1).max(1024),
-  }).strict(),
-]);
-
-export type ReviewLink = z.infer<typeof reviewLinkSchema>;
-
 /** Only absolute http, https, and mailto addresses may leave the sandbox. */
 export function isOpenableUrl(value: string): boolean {
   try {
@@ -168,7 +151,8 @@ export const frameMessageSchema = z.discriminatedUnion("type", [
     v: versionSchema,
   }),
   z.object({
-    link: reviewLinkSchema,
+    /** The clicked address in a generated Markdown document; the host decides what it opens. */
+    href: z.string().max(2_048).refine(isOpenableUrl),
     type: z.literal("as-review-open-link"),
     v: versionSchema,
   }),

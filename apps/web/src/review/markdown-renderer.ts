@@ -1,9 +1,11 @@
 import DOMPurify from "dompurify";
 import {Marked, Renderer, type Token, type Tokens} from "marked";
 
+import {installFragmentLinks} from "@/review-frame/fragment-links";
+
 import {openDiagramSandbox, type DiagramSandbox} from "./diagram-sandbox-client.ts";
 import {diagramBudgetErrorName, diagramTextLimit} from "./diagram-sandbox-protocol.ts";
-import {markdownDocumentScript, markdownDocumentStyle} from "./markdown-document-style.ts";
+import {markdownDocumentStyle} from "./markdown-document-style.ts";
 import {markdownHeadingId} from "./markdown-headings.ts";
 import {highlightCode, supportedLanguage} from "./markdown-highlighter.ts";
 import {
@@ -162,12 +164,8 @@ export async function renderMarkdownDocument(source: string, options: MarkdownRe
     const link = resolveMarkdownLink(href, options);
     if (link === null) return label;
     const titleAttribute = title === null || title === undefined ? "" : ` title="${escapeHtml(title)}"`;
-    const relay = link.kind === "external"
-      ? ' data-review-link="external" rel="noopener noreferrer"'
-      : link.kind === "path"
-        ? ` data-review-link="path" data-review-path="${escapeHtml(link.path)}"`
-        : "";
-    return `<a href="${escapeHtml(link.href)}"${titleAttribute}${relay}>${label}</a>`;
+    const rel = link.kind === "external" ? ' rel="noopener noreferrer"' : "";
+    return `<a href="${escapeHtml(link.href)}"${titleAttribute}${rel}>${label}</a>`;
   };
   renderer.image = ({href, title, text}) => {
     const safeHref = resolveMarkdownReference(href, options, true);
@@ -219,6 +217,8 @@ export async function renderMarkdownDocument(source: string, options: MarkdownRe
     USE_PROFILES: {html: true, svg: true, svgFilters: true},
   });
   signal.throwIfAborted();
+  // Its only script restores `#top`, which the viewer's bridge leaves out; the
+  // bridge follows every other link and reports the ones that leave the page.
   // The document follows Review's theme through the viewer's host-theme
   // tokens, so a theme switch restyles it in place instead of re-rendering.
   return `<!doctype html>
@@ -230,7 +230,7 @@ export async function renderMarkdownDocument(source: string, options: MarkdownRe
 <meta name="plannotator-theme" content="host">
 <title>Markdown document</title>
 <style>${markdownDocumentStyle()}</style>
-<script>${markdownDocumentScript()}</script>
+<script>(${installFragmentLinks.toString()})();</script>
 </head>
 <body><main class="markdown-body">${body}</main></body>
 </html>`;

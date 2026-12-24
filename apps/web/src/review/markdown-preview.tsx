@@ -10,8 +10,9 @@ import {
 
 import { api, type ArtifactVersion } from "@/api/client";
 import {formatBytes} from "@/lib/presentation";
-import { isOpenableUrl, type ReviewLink } from "@/review-frame/protocol";
+import { isOpenableUrl } from "@/review-frame/protocol";
 
+import { bundledLinkPath } from "./markdown-references.ts";
 import {
   PreviewState,
   ReviewDocumentFrame,
@@ -28,7 +29,7 @@ const markdownPreviewByteLimit = 1_048_576;
 
 type RenderState =
   | {readonly status: "loading"}
-  | {readonly status: "ready"; readonly previewDocument: PreviewDocument}
+  | {readonly status: "ready"; readonly linkBase: string; readonly previewDocument: PreviewDocument}
   | {readonly status: "error"; readonly error: Error};
 
 /**
@@ -121,6 +122,7 @@ export function MarkdownPreview({
         });
         if (signal.aborted) return;
         setRender({
+          linkBase: baseHref,
           previewDocument: {baseHref: null, entryPath: entry.path, html},
           status: "ready",
         });
@@ -135,13 +137,17 @@ export function MarkdownPreview({
     return () => controller.abort();
   }, [artifactId, attempt, entry.path, oversized, projectId, version.version.id]);
 
-  const openLink = useCallback((link: ReviewLink): void => {
-    if (link.kind === "path") {
-      if (manifestPathsRef.current.includes(link.path)) onSelectPath(link.path);
+  const linkBase = render.status === "ready" ? render.linkBase : null;
+  const openLink = useCallback((href: string): void => {
+    if (linkBase === null || !isOpenableUrl(href)) return;
+    const link = bundledLinkPath(href, linkBase, manifestPathsRef.current);
+    if (link === null) {
+      window.open(href, "_blank", "noopener,noreferrer");
       return;
     }
-    if (isOpenableUrl(link.href)) window.open(link.href, "_blank", "noopener,noreferrer");
-  }, [onSelectPath]);
+    // An address under the version's own base that names no file opens nothing.
+    if (link.path !== null) onSelectPath(link.path);
+  }, [linkBase, onSelectPath]);
 
   // The review frame loads while the document renders, and is revealed once
   // initialised; the loading state sits over it until then.

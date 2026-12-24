@@ -19,7 +19,7 @@ function markdownDocument(fixture: BrowserFixture): FrameLocator {
   return fixture.page.frameLocator(".as-artifact-frame").frameLocator("iframe");
 }
 
-const richSource = `# Native document\n\nOriginal **formatted** text.\n\n[Jump to title](#native-document)\n\n| Name | Value |\n| --- | --- |\n| Markdown | Native |\n\n- [x] Complete\n- [ ] Pending\n\n~~~typescript\nconst answer: number = 42;\n~~~\n\n~~~mermaid\ngraph TD\n  Start --> Finish\n~~~\n\n## Foo\n\n## Foo\n\n## Foo-1\n`;
+const richSource = `# Native document\n\nOriginal **formatted** text.\n\n[Jump to last](#last-section) [Jump to top](#top)\n\n| Name | Value |\n| --- | --- |\n| Markdown | Native |\n\n- [x] Complete\n- [ ] Pending\n\n~~~typescript\nconst answer: number = 42;\n~~~\n\n~~~mermaid\ngraph TD\n  Start --> Finish\n~~~\n\n## Foo\n\n## Foo\n\n## Foo-1\n\n## Last section\n`;
 
 /** Web assets that only a Markdown preview, its highlighter, or its diagrams may load. */
 const markdownOnlyAsset = /\/assets\/(?:markdown-renderer-|markdown-diagram\/|diagram-sandbox-client-|engine-javascript-|github-(?:light|dark)-)/u;
@@ -62,7 +62,7 @@ test.describe("Native Markdown review", () => {
       await expect(document.getByRole("checkbox")).toHaveCount(2);
       await expect(document.getByRole("checkbox").first()).toBeChecked();
       const headingIds = await document.locator("h2").evaluateAll((nodes) => nodes.map((node) => node.id));
-      expect(new Set(headingIds).size).toBe(3);
+      expect(new Set(headingIds).size).toBe(4);
       await fixture.page.getByRole("tab", {name: "Preview", exact: true}).focus();
       await fixture.page.keyboard.press("ArrowRight");
       await expect(fixture.page.getByRole("tab", {name: "Source", exact: true})).toBeFocused();
@@ -81,9 +81,14 @@ test.describe("Native Markdown review", () => {
       await expect(document.getByRole("heading", {name: "Native document"})).toBeVisible();
       await expect.poll(() => document.locator("html").evaluate((node) => getComputedStyle(node).colorScheme)).toBe("light");
       await fixture.page.getByRole("button", {name: /^Annotate mode:/u}).click();
-      await document.getByRole("link", {name: "Jump to title"}).click();
-      await expect(document.getByRole("heading", {name: "Native document"})).toBeVisible();
-      await expect.poll(() => document.locator("html").evaluate(() => window.location.hash)).toBe("#native-document");
+      // The viewer scrolls to a fragment itself and leaves the hash alone (ADR 0046).
+      await fixture.page.setViewportSize({height: 400, width: 1280});
+      const lastSection = document.getByRole("heading", {name: "Last section"});
+      await expect(lastSection).not.toBeInViewport();
+      await document.getByRole("link", {name: "Jump to last"}).click();
+      await expect(lastSection).toBeInViewport();
+      await document.getByRole("link", {name: "Jump to top"}).dispatchEvent("click");
+      await expect(document.getByRole("heading", {name: "Native document"})).toBeInViewport();
       await fixture.page.goto(reviewUrl(fixture, second));
       await expect(document.getByRole("heading", {name: "Second immutable version"})).toBeVisible();
       await fixture.page.goto(reviewUrl(fixture, first));
@@ -270,8 +275,29 @@ test.describe("Native Markdown review", () => {
         expect(stored[0]?.versionId).toBe(publication.version.id);
         expect(stored[0]?.anchor).not.toBeNull();
       }).toPass();
+
+      // A dragged text selection offers Comment and anchors to the rendered text.
+      const heading = document.getByRole("heading", {name: "Bundled document"});
+      const box = await heading.boundingBox();
+      if (box === null) throw new Error("The heading has no box.");
+      await fixture.page.mouse.move(box.x + 2, box.y + box.height / 2);
+      await fixture.page.mouse.down();
+      await fixture.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, {steps: 8});
+      await fixture.page.mouse.up();
+      await reviewFrame.getByRole("button", {name: "Comment"}).click();
+      await composer.fill("Feedback on selected text");
+      await reviewFrame.getByRole("button", {name: "Save", exact: true}).click();
+      await expect.poll(async () => {
+        const stored = await listThreadsOverApi(fixture, publication.artifact.id);
+        return JSON.stringify(stored.find((thread) => thread.body === "Feedback on selected text")?.anchor ?? null);
+      }).toContain("Bundled");
       await fixture.page.reload();
-      await expect(document.locator("button[data-plannotator-marker]")).toHaveCount(1);
+      await expect(document.locator("button[data-plannotator-marker]")).toHaveCount(2);
+
+      // A plain click follows a link in Annotate mode too (ADR 0046).
+      await document.getByRole("link", {name: "Next chapter"}).click();
+      await expect(document.getByRole("heading", {name: "Next chapter"})).toBeVisible();
+      await fixture.page.goto(reviewUrl(fixture, publication));
 
       // In Interact mode, a web link opens a new tab from Review and a link to
       // another file in this version selects that file.

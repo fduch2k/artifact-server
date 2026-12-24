@@ -8,7 +8,20 @@ SCP-002 exclusion in the
 [product spec](../artifact-server-product-spec.html#scope) and adds the
 [Markdown section](../artifact-server-product-spec.html#markdown-preview).
 Recorded as MDV-001 through MDV-004. Proposed in
-plannotator/artifact-server#78 and implemented in plannotator/artifact-server#79.
+plannotator/artifact-server#78 and implemented in plannotator/artifact-server#79,
+where it is decision 0036. This fork ports it to `@plannotator/ui` 0.67.
+
+## What the port changes
+
+- **Links.** Upstream, on 0.31, relays link clicks with a script in the
+  document. In 0.67 the viewer's bridge cancels a click before that script sees
+  it, so links did nothing. The port uses the viewer's own link report.
+- **Annotate mode.** A plain click on a link follows it, as decision 4 of
+  [0046](0046-review-on-plannotator-ui-067.md) accepts for HTML. A fragment link
+  scrolls and leaves the document's hash unchanged.
+- **Stalled pages.** The notice of [0044](0044-review-entry-loading.md) stays on
+  authored HTML. A generated document has no page code that could keep it from
+  loading, so it never shows the notice.
 
 ## Decision
 
@@ -46,10 +59,15 @@ them:
   DOMPurify. Links resolve only to `http`, `https`, `mailto`, in-document
   fragments, or files in the same version; images resolve only to files in the
   same version. Anything else renders as inert text.
-- The sandbox cannot open tabs, so a small generated script relays a link click
-  to the review frame. It relays only for generated Markdown documents, and both
-  the review frame and Review validate the target again. Review opens web links
-  with `noopener,noreferrer` and selects same-version files in place.
+- The sandbox cannot open tabs. `@plannotator/ui` 0.67 cancels every followed
+  link itself and reports a person's click to the review frame over a private
+  port that page script cannot reach. The review frame passes the address on
+  only for generated Markdown documents; both it and Review validate the
+  address again. Review opens web links with `noopener,noreferrer` and selects
+  same-version files in place. The viewer cuts an address at 2,048 characters,
+  so a longer link stays inert instead of opening the wrong page.
+- The document's only script is Review's own `#top` handler
+  ([0046](0046-review-on-plannotator-ui-067.md)).
 - Mermaid runs in its own opaque frame whose CSP allows only the renderer's own
   modules and denies images, fonts, connections, frames, and workers. Init
   directives, front matter, `click`, and custom styles fall back to source.
@@ -60,7 +78,7 @@ them:
 
 ## Loading budget
 
-Measured on the production build (Chromium, loopback server, same machine)
+Measured upstream, on `@plannotator/ui` 0.31 and not repeated in this fork, on the production build (Chromium, loopback server, same machine)
 against `main` and the original proposal:
 
 | Measure | `main` | Proposal | Decision |

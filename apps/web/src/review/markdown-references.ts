@@ -6,7 +6,7 @@ export interface MarkdownReferenceScope {
   readonly manifestPaths: readonly string[];
 }
 
-/** A link the rendered document may follow, classified for the click relay. */
+/** A link the rendered document may follow, classified by where it leads. */
 export type MarkdownLink =
   | {readonly kind: "external"; readonly href: string}
   | {readonly kind: "fragment"; readonly href: string}
@@ -48,6 +48,27 @@ export function resolveMarkdownReference(
   if (value === "" || hasUnsafeCharacter(value) || value.startsWith("//") || value.startsWith("#")) return null;
   if (/^[a-z][a-z\d+.-]*:/iu.test(value)) return null;
   return resolveBundled(value, scope)?.href ?? null;
+}
+
+/**
+ * Read a followed link back into the version's own file. Null means the link
+ * leaves the version; a null `path` means it stays under the version's base
+ * but names no file in the manifest.
+ */
+export function bundledLinkPath(
+  href: string,
+  baseHref: string,
+  manifestPaths: readonly string[],
+): {readonly path: string | null} | null {
+  try {
+    const target = new URL(href);
+    const base = new URL(baseHref);
+    if (target.origin !== base.origin || !target.pathname.startsWith(base.pathname)) return null;
+    const path = decodeURIComponent(target.pathname.slice(base.pathname.length));
+    return {path: manifestPaths.includes(path) ? path : null};
+  } catch {
+    return {path: null};
+  }
 }
 
 function resolveBundled(value: string, scope: MarkdownReferenceScope): MarkdownLink | null {

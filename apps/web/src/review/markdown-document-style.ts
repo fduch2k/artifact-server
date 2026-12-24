@@ -113,23 +113,3 @@ th { font-weight: 650; background: var(--md-subtle); }
 }
 `;
 }
-
-/**
- * The document's only script. The sandbox cannot open tabs or navigate away
- * usefully, so a plain click on an external or bundled-file link is handed to
- * the review frame, which validates it and asks Review to act. Clicks that the
- * annotation layer already claimed (Annotate mode) are left alone.
- */
-export function markdownDocumentScript(): string {
-  return `(() => {
-  addEventListener("click", (event) => {
-    if (event.defaultPrevented || event.button !== 0) return;
-    const link = event.target instanceof Element ? event.target.closest("a[data-review-link]") : null;
-    if (link === null) return;
-    event.preventDefault();
-    const kind = link.getAttribute("data-review-link");
-    const target = kind === "path" ? link.getAttribute("data-review-path") : link.href;
-    parent.postMessage({kind, target, type: "as-markdown-link"}, "*");
-  });
-})();`;
-}

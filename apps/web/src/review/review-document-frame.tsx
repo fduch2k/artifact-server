@@ -10,7 +10,6 @@ import {
   type HostMessage,
   type ReviewAnchor,
   type ReviewAnnotation,
-  type ReviewLink,
 } from "@/review-frame/protocol";
 
 /*
@@ -95,7 +94,7 @@ export function ReviewDocumentFrame({
 }: {
   readonly bindings: ReviewFrameBindings;
   readonly linkRelay?: boolean;
-  readonly onOpenLink?: (link: ReviewLink) => void;
+  readonly onOpenLink?: (href: string) => void;
   readonly previewDocument: PreviewDocument | null;
   readonly stalledActions?: PreviewActions;
   readonly suspended?: boolean;
@@ -152,7 +151,7 @@ export function ReviewDocumentFrame({
         return;
       }
       if (message.type === "as-review-open-link") {
-        if (linkRelay && !suspended) onOpenLink?.(message.link);
+        if (linkRelay && !suspended) onOpenLink?.(message.href);
         return;
       }
       if (suspended || entryPath === null) return;

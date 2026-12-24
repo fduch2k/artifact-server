@@ -4,13 +4,12 @@ import {
   type ViewerHandle,
 } from "@plannotator/ui/components/html-viewer";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { z } from "zod";
 
 import { withBaseHref } from "./base-href.ts";
 import {
   hostMessageSchema,
+  isOpenableUrl,
   reviewAnchorFrom,
-  reviewLinkSchema,
   reviewProtocolVersion,
   type FrameMessage,
   type ReviewAnnotation,
@@ -28,12 +27,8 @@ interface ReviewSession {
   readonly supportsAnnotateMode: boolean;
 }
 
-/** The click a generated Markdown document reports from its opaque sandbox. */
-const documentLinkSchema = z.object({
-  kind: z.enum(["external", "path"]),
-  target: z.string(),
-  type: z.literal("as-markdown-link"),
-}).strict();
+/** `@plannotator/ui` cuts a reported link address at this many characters. */
+const viewerLinkLimit = 2_048;
 
 /** Project one host thread into the record the viewer paints and numbers. */
 function toAnnotation(review: ReviewAnnotation): Annotation {
@@ -157,28 +152,13 @@ export function ReviewFrame(): React.ReactNode {
     };
   }, [send]);
 
-  // Only a generated Markdown document carries the link relay script. Any
-  // other document's messages are ignored, and every relayed link is
-  // revalidated here and again by the host before it is opened or selected.
-  const linkRelay = session?.linkRelay ?? false;
-  useEffect(() => {
-    if (!linkRelay) return undefined;
-    const onMessage = (event: MessageEvent<unknown>): void => {
-      if (event.origin !== "null") return;
-      const fromViewer = Array.from(document.querySelectorAll("iframe"))
-        .some((frame) => frame.contentWindow === event.source);
-      if (!fromViewer) return;
-      const parsed = documentLinkSchema.safeParse(event.data);
-      if (!parsed.success) return;
-      const link = reviewLinkSchema.safeParse(parsed.data.kind === "external"
-        ? {href: parsed.data.target, kind: "external"}
-        : {kind: "path", path: parsed.data.target});
-      if (!link.success) return;
-      send({link: link.data, type: "as-review-open-link", v: reviewProtocolVersion});
-    };
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, [linkRelay, send]);
+  // Only a generated Markdown document has links Review acts on; in any other
+  // document the viewer's report goes nowhere. A longer address reaches us cut
+  // short, so it stays inert rather than opening the wrong page.
+  const handleOpenLink = useCallback((href: string): void => {
+    if (href.length >= viewerLinkLimit || !isOpenableUrl(href)) return;
+    send({href, type: "as-review-open-link", v: reviewProtocolVersion});
+  }, [send]);
 
   // The viewer paints marks for its initial prop set when the bridge reports
   // ready; every later arrival or removal is reconciled by id so a replaced
@@ -261,6 +241,7 @@ export function ReviewFrame(): React.ReactNode {
             ? () => requestAnnotateMode(!session.annotateModeActive)
             : undefined}
           onSelectAnnotation={handleSelect}
+          onOpenLink={session.linkRelay ? handleOpenLink : undefined}
           onUnanchoredChange={handleUnanchored}
           rawHtml={session.html}
           readOnly={session.readOnly}

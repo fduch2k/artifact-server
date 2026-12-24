@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveMarkdownLink, resolveMarkdownReference, type MarkdownReferenceScope } from "../../apps/web/src/review/markdown-references.js";
+import { bundledLinkPath, resolveMarkdownLink, resolveMarkdownReference, type MarkdownReferenceScope } from "../../apps/web/src/review/markdown-references.js";
 
 const options: MarkdownReferenceScope = {
   baseHref: "https://preview.example.test/lease/exact-version/",
@@ -45,5 +45,16 @@ describe("MDV-003 exact-version Markdown resources", () => {
     });
     expect(resolveMarkdownLink("missing.md", options)).toBeNull();
     expect(resolveMarkdownLink("javascript:alert(1)", options)).toBeNull();
+  });
+
+  it("reads a followed link back into a file of this version, or as leaving it", () => {
+    const pathOf = (href: string) => bundledLinkPath(href, options.baseHref, options.manifestPaths);
+    expect(pathOf("https://preview.example.test/lease/exact-version/docs/next.md#details")).toEqual({path: "docs/next.md"});
+    expect(pathOf("https://preview.example.test/lease/exact-version/assets/space%20name.png")).toEqual({path: "assets/space name.png"});
+    expect(pathOf("https://preview.example.test/lease/exact-version/missing.md")).toEqual({path: null});
+    expect(pathOf("https://preview.example.test/lease/exact-version/%zz")).toEqual({path: null});
+    expect(pathOf("https://preview.example.test/lease/another-version/docs/next.md")).toBeNull();
+    expect(pathOf("https://example.test/docs/next.md")).toBeNull();
+    expect(pathOf("mailto:review@example.test")).toBeNull();
   });
 });
