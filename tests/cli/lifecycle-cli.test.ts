@@ -623,7 +623,7 @@ describe("Artifact Server lifecycle CLI", () => {
         enableForeignKeyConstraints: false,
       });
       try {
-        database.exec("DROP TRIGGER actions_project_update");
+        database.exec("DROP TRIGGER actions_project_follow");
         database.prepare(`
           UPDATE actions SET project_id = 'prj_missing'
           WHERE id = (SELECT id FROM actions ORDER BY id LIMIT 1)

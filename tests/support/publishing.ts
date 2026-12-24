@@ -18,6 +18,7 @@ const publishResponseSchema = z.object({
     name: z.string(),
     ownerPrincipalId: z.string().nullable(),
     projectId: z.string(),
+    archivedAt: z.string().nullable(),
     reviewMode: z.enum(["annotate", "interact"]),
     tags: z.array(z.string()),
   }),

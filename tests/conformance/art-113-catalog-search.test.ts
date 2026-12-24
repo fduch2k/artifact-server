@@ -24,6 +24,7 @@ const catalogSchema = z.object({
   catalog: z.object({
     choice: z.enum(["matching", "narrowing"]),
     propertyCounts: z.object({
+      archived: z.number(),
       commented: z.number(),
       mine: z.number(),
       public: z.number(),
@@ -171,7 +172,7 @@ describe("catalog search by words, tags, and properties", () => {
     const all = (await search(ada, "limit=1")).catalog;
     expect(all).toEqual({
       choice: "narrowing",
-      propertyCounts: {commented: 0, mine: 4, public: 1},
+      propertyCounts: {archived: 0, commented: 0, mine: 4, public: 1},
       tagChoiceTotal: 3,
       // The issue key and the single-use tag have to be typed.
       tagChoices: [
