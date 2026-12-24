@@ -93,6 +93,10 @@ test.describe("Review archive and move", () => {
       const rail = page.getByRole("complementary", {name: "Artifact catalog"});
       const cards = rail.locator("[data-result] strong");
       await expect(cards).toHaveCount(3);
+      // The open artifact is among the moved ones, and the reader still stays with the list.
+      const preview = page.frameLocator(".as-artifact-frame").frameLocator("iframe").getByRole("heading");
+      await rail.getByRole("button", {name: /^First/u}).click();
+      await expect(preview).toHaveText("First");
       const oldLink = `${fixture.server.baseUrl}/review?project=prj_default&artifact=${first.artifact.id}&version=${first.version.id}`;
 
       await rail.getByRole("button", {exact: true, name: "Select"}).click();
@@ -124,11 +128,11 @@ test.describe("Review archive and move", () => {
       await expect(dialog.getByRole("alert").getByRole("listitem")).toContainText("Second");
       await dialog.getByRole("button", {name: "Close"}).click();
       await expect(cards).toHaveText(["Third"]);
+      await expect(preview).toHaveText("Third");
       await expect(picked).toHaveCount(0);
 
       // The link names the project the artifact has left.
       await page.goto(oldLink);
-      const preview = page.frameLocator(".as-artifact-frame").frameLocator("iframe").getByRole("heading");
       await expect(preview).toHaveText("First");
       await expect(page).toHaveURL(new RegExp(`project=${team}`, "u"));
       await expect(cards).toHaveText(["First"]);

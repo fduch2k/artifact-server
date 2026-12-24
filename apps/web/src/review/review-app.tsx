@@ -794,14 +794,10 @@ function ArtifactReview({
     updateArtifact(artifact);
     catalog.removeArtifact(artifact.id);
   };
-  const showMoved = (moved: readonly ArtifactDetails["artifact"][], targetProjectId: string): void => {
+  /** Whoever moves artifacts from the list stays with the list, even when the open one leaves it. */
+  const showMoved = (moved: readonly ArtifactDetails["artifact"][]): void => {
     const ids = new Set(moved.map(({id}) => id));
     if (selectedArtifactId !== null && ids.has(selectedArtifactId)) {
-      if (ids.size === 1) {
-        // Follow the open artifact, so the reader keeps their place in it.
-        setProjectId(targetProjectId);
-        return;
-      }
       setSelectedArtifactId(null);
       setSelectedVersionId(null);
       setSelectedPath(null);
@@ -1909,7 +1905,7 @@ function ArtifactReview({
                   linkedArtifacts={session.capabilities.linkedArtifacts}
                   onArchived={showArchived}
                   onCapture={captureLinkedArtifact}
-                  onMoved={showMoved}
+                  onMoved={(_, targetProjectId) => setProjectId(targetProjectId)}
                   onOpenLive={openLinkedArtifact}
                   onTagsChange={changeTags}
                   onTombstone={tombstoneArtifact}
