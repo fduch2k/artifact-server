@@ -2605,7 +2605,7 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
         expect.objectContaining({
           commentCount: 0,
           normalizedName: "shared page",
-          tags: [],
+          tags: ["external-storage-runtime"],
           updatedAt: expect.stringMatching(/^\d{4}-/u),
         }),
       ]);
