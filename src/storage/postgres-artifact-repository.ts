@@ -6,6 +6,11 @@ import {
   coveredByGitHistory,
   heldByAgent,
 } from "./artifact-move.js";
+import {
+  activeRelationRowSchema,
+  artifactRelationRowSchema,
+  sameRelation,
+} from "./artifact-relation-storage.js";
 import {SqlClient} from "effect/unstable/sql/SqlClient";
 import {z} from "zod";
 
@@ -107,6 +112,7 @@ import type {
   GrantArtifactAccess,
   ListAgentDispatches,
   ListArtifactActions,
+  ListArtifactRelations,
   ListArtifacts,
   ListCatalogEntries,
   ListCommentThreads,
@@ -121,12 +127,14 @@ import type {
   MoveArtifact,
   RevokeArtifactAccess,
   SetArtifactArchived,
+  SetArtifactRelation,
   SetProjectArchive,
   StagedUploadGrantRecord,
   StagedUploadRepository,
   UpdateCommentReply,
   UpdateCommentThread,
 } from "../core/ports.js";
+import type {ArtifactRelation} from "../core/artifact-relations.js";
 import type {CatalogEntry} from "../core/catalog-search.js";
 import {principalKinds, type PrincipalKind} from "../core/identity.js";
 import type {
@@ -1795,6 +1803,81 @@ export class PostgresArtifactRepository implements
         );
         return {...artifact, archivedAt};
       }));
+    }));
+  }
+
+  async setArtifactRelation(command: SetArtifactRelation): Promise<boolean> {
+    const installationId = this.#installationId;
+    const {artifactId, relatedArtifactId} = command;
+    return this.#database.run(Effect.gen({self: this}, function*() {
+      const sql = yield* SqlClient;
+      return yield* sql.withTransaction(Effect.gen(function*() {
+        // Both rows are locked in one order, so two requests about the same
+        // pair wait for each other instead of colliding.
+        const present = yield* sql`SELECT id FROM artifacts
+          WHERE installation_id = ${installationId} AND deleted_at IS NULL
+            AND id IN (${artifactId}, ${relatedArtifactId})
+          ORDER BY id FOR UPDATE`;
+        if (present.length !== 2) {
+          return yield* new ArtifactNotFound({message: "The artifact does not exist."});
+        }
+        const rows = yield* sql`SELECT kind, artifact_id AS "sourceId" FROM artifact_relations
+          WHERE installation_id = ${installationId} AND removed_at IS NULL
+            AND artifact_id IN (${artifactId}, ${relatedArtifactId})
+            AND related_artifact_id IN (${artifactId}, ${relatedArtifactId})`;
+        const current = activeRelationRowSchema.nullable().parse(rows[0] ?? null);
+        if (sameRelation(current, command)) return false;
+        yield* sql`UPDATE artifact_relations SET
+            removed_by_principal_id = ${command.principalId},
+            removed_authorized_by_principal_id = ${command.authorizedByPrincipalId},
+            removed_at = ${command.createdAt}
+          WHERE installation_id = ${installationId} AND removed_at IS NULL
+            AND artifact_id IN (${artifactId}, ${relatedArtifactId})
+            AND related_artifact_id IN (${artifactId}, ${relatedArtifactId})`;
+        if (command.kind === null) return true;
+        yield* sql`INSERT INTO artifact_relations (
+            installation_id, artifact_id, related_artifact_id, kind,
+            created_by_principal_id, created_authorized_by_principal_id, created_at
+          ) VALUES (
+            ${installationId}, ${artifactId}, ${relatedArtifactId}, ${command.kind},
+            ${command.principalId}, ${command.authorizedByPrincipalId}, ${command.createdAt}
+          )`;
+        return true;
+      }));
+    }));
+  }
+
+  async listArtifactRelations(
+    command: ListArtifactRelations,
+  ): Promise<readonly ArtifactRelation[]> {
+    const installationId = this.#installationId;
+    return this.#database.run(Effect.gen(function*() {
+      const sql = yield* SqlClient;
+      const rows = yield* sql.unsafe<object>(
+        `SELECT other.id, other.name, other.project_id AS "projectId",
+          other.archived_at AS "archivedAt",
+          ${accessSettingSql("other", "postgres")} AS "accessSetting",
+          relation.kind, relation.artifact_id AS "sourceId",
+          relation.created_at AS "createdAt"
+        FROM artifact_relations relation
+        JOIN artifacts other ON other.installation_id = relation.installation_id
+          AND other.id = CASE WHEN relation.artifact_id = $2
+            THEN relation.related_artifact_id ELSE relation.artifact_id END
+        WHERE relation.installation_id = $1 AND relation.removed_at IS NULL
+          AND (relation.artifact_id = $2 OR relation.related_artifact_id = $2)
+          AND other.deleted_at IS NULL
+          AND (NOT other.restricted OR $3::int = 1
+            OR other.owner_principal_id = $4::text
+            OR EXISTS (
+              SELECT 1 FROM artifact_grants access_grant
+              WHERE access_grant.installation_id = other.installation_id
+                AND access_grant.artifact_id = other.id
+                AND access_grant.principal_id = $5::text
+            ))
+        ORDER BY relation.created_at DESC, relation.id`,
+        [installationId, command.artifactId, ...restrictedScopeParameters(command.restrictedScope)],
+      );
+      return z.array(artifactRelationRowSchema).parse(rows);
     }));
   }
 

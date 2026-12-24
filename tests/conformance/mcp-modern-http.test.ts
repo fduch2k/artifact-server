@@ -209,6 +209,8 @@ describe("modern MCP HTTP", () => {
       "artifact_set_visibility",
       "artifact_set_archived",
       "artifact_move",
+      "artifact_relation_list",
+      "artifact_set_relation",
       "artifact_set_review_mode",
       "artifact_set_tags",
       "artifact_restore_version",

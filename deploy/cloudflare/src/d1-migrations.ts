@@ -2,13 +2,14 @@ import {
   defaultProjectId,
   defaultProjectName,
 } from "../../../src/core/model.js";
+import {artifactRelationSqliteStatements} from "../../../src/storage/artifact-relation-storage.js";
 import {normalizeArtifactSearchText} from
   "../../../src/application/artifact-tags.js";
 import {defaultGitHistoryMaximumCopiedFiles} from
   "../../../src/git-history/git-history-capability.js";
 
 /** D1 schema revision required by the Cloudflare runtime. */
-export const requiredD1SchemaVersion = 14;
+export const requiredD1SchemaVersion = 15;
 
 /** SQL literal list of every action kind the ledger accepts. */
 const actionKindList = [
@@ -631,6 +632,9 @@ export async function migrateD1(
     await addArtifactOwnerIfMissing(database);
     await addArtifactGrantsIfMissing(database);
     await addArtifactArchiveIfMissing(database);
+    await database.batch(
+      artifactRelationSqliteStatements.map((statement) => database.prepare(statement)),
+    );
   }
   await database.batch([
     database.prepare(`

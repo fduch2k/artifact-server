@@ -6,6 +6,7 @@ import {formatTimestamp, sourceDriftDescription, sourceFreshnessLabel} from "@/l
 import {CopyField} from "./copy-field.tsx";
 import {InspectorSection} from "./inspector-section.tsx";
 import {ArtifactListing, ArtifactProject} from "./review-organize.tsx";
+import {RelationsInspector} from "./review-relations.tsx";
 import {ArtifactOwner, principalName, principalTitle} from "./review-owner.tsx";
 
 export function DetailsInspector({
@@ -16,6 +17,7 @@ export function DetailsInspector({
   onArchived,
   onCapture,
   onMoved,
+  onOpenArtifact,
   onOpenLive,
   onTagsChange,
   onTombstone,
@@ -32,6 +34,7 @@ export function DetailsInspector({
   readonly onArchived: (artifact: Artifact) => void;
   readonly onCapture: () => Promise<void>;
   readonly onMoved: (moved: readonly Artifact[], projectId: string) => void;
+  readonly onOpenArtifact: (artifact: {readonly id: string; readonly projectId: string}) => void;
   readonly onOpenLive: () => Promise<void>;
   readonly onTagsChange: (tags: readonly string[]) => Promise<void>;
   readonly onTombstone: () => Promise<boolean>;
@@ -104,6 +107,12 @@ export function DetailsInspector({
         canManage={canManage}
         key={details.artifact.id}
         onChange={onTagsChange}
+      />
+      <RelationsInspector
+        artifact={details.artifact}
+        canManage={canOrganize}
+        key={`relations:${details.artifact.id}`}
+        onOpen={onOpenArtifact}
       />
       {details.sourceBinding === undefined ? null : (
         <InspectorSection title="Linked source">

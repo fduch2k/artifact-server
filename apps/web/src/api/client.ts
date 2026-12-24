@@ -484,6 +484,21 @@ const artifactPageSchema = z.object({
   nextCursor: z.string().nullable(),
 });
 
+const artifactRelationsSchema = z.object({
+  relations: z.array(z.object({
+    artifact: z.object({
+      archivedAt: z.string().nullable(),
+      id: z.string(),
+      name: z.string(),
+      projectId: z.string(),
+    }),
+    links: z.object({review: z.url()}),
+    relation: z.enum(["continues", "continued_by", "related"]),
+  })),
+});
+/** One relation of an artifact to another one the viewer may open. */
+export type ArtifactRelation = z.infer<typeof artifactRelationsSchema>["relations"][number];
+
 const catalogPageSchema: z.ZodType<CatalogPage> = artifactPageSchema.extend({
   catalog: z.object({
     choice: z.enum(["matching", "narrowing"]),
@@ -1144,6 +1159,24 @@ export const api = {
     artifactDetailsSchema,
     `/api/v1/artifacts/${encodeURIComponent(artifactId)}`,
   ),
+  artifactRelations: async (projectId: string, artifactId: string) => (await request(
+    artifactRelationsSchema,
+    `/api/v1/artifacts/${encodeURIComponent(artifactId)}/relations?${projectQuery(projectId)}`,
+  )).relations,
+  /** Relate two artifacts, or with null separate them, and read what is left. */
+  setArtifactRelation: async (
+    projectId: string,
+    artifactId: string,
+    relatedArtifactId: string,
+    relation: "continues" | "related" | null,
+  ) => (await request(
+    artifactRelationsSchema,
+    `/api/v1/artifacts/${encodeURIComponent(artifactId)}/relations/${encodeURIComponent(relatedArtifactId)}?${projectQuery(projectId)}`,
+    {
+      ...(relation === null ? {method: "DELETE"} : {body: JSON.stringify({relation}), method: "PUT"}),
+      headers: mutationHeaders(crypto.randomUUID()),
+    },
+  )).relations,
   setArtifactArchived: async (
     projectId: string,
     artifactId: string,

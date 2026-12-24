@@ -535,6 +535,20 @@ requirements:
     depends_on: [ART-113, ART-114]
     evidence: []
 
+  - id: ART-119
+    kind: behavior
+    behavior: An artifact continues or is related to another one, both show the relation, and a relation to an artifact the reader may not see gives away neither its name nor its existence.
+    owner: artifact-core
+    source: {file: decisions/0154-artifact-relations.md, anchor: decision}
+    acceptance:
+      behavior: {id: ART-119-B, description: "Relate two artifacts over HTTP and MCP and read the relation from both; repeat it, replace it, make one across projects, and move an artifact that has one; the manager of the other artifact ends it, and the record keeps who made and who ended each."}
+      failure: {id: ART-119-F, description: "A reader who may not see one end finds no relation in the list and no trace in the action history of the other; naming an unseen artifact answers as naming a missing one; somebody who only reads an artifact relates nothing; a deleted artifact leaves the list."}
+    deployments: *all
+    status: implementing
+    proof_gap: ART-119-B and ART-119-F run over HTTP and MCP against the local SQLite server, and the Review half in headless Chromium. The external-storage and Cloudflare runtime tests relate two artifacts on Postgres and D1 without these IDs.
+    depends_on: [ART-001, PRJ-102]
+    evidence: []
+
   - id: ART-012
     kind: behavior
     behavior: Each artifact has an Annotate or Interact default Review mode, initialized to Annotate for legacy artifacts and mutable without changing any immutable version or file bytes.

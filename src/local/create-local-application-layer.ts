@@ -604,6 +604,19 @@ export function createApplicationLayer(
               ? cause
               : repositoryFailure("setArtifactArchived", cause),
         }),
+      setArtifactRelation: (command) =>
+        Effect.tryPromise({
+          try: () => adapters.repository.setArtifactRelation(command),
+          catch: (cause) =>
+            cause instanceof ArtifactMutationConflict || cause instanceof ArtifactNotFound
+              ? cause
+              : repositoryFailure("setArtifactRelation", cause),
+        }),
+      listArtifactRelations: (command) =>
+        Effect.tryPromise({
+          try: () => adapters.repository.listArtifactRelations(command),
+          catch: (cause) => repositoryFailure("listArtifactRelations", cause),
+        }),
       moveArtifact: (command) =>
         Effect.tryPromise({
           try: () => adapters.repository.moveArtifact(command),

@@ -44,6 +44,7 @@ import {
   maximumGitCloneCredentialTtlSeconds,
 } from "../application/git-history-access.js";
 import {StagedUploadService} from "../application/staged-upload.js";
+import {artifactRelationKinds} from "../core/artifact-relations.js";
 import {catalogProperties, catalogSorts} from "../core/catalog-search.js";
 import {
   accessSettings,
@@ -99,6 +100,7 @@ import {
 } from "../http/artifact-http-links.js";
 import {
   artifactMoveResponse,
+  artifactRelationResponse,
   artifactServerFailureResponse,
   maximumMovedArtifacts,
 } from "../http/artifact-http-failure.js";
@@ -202,6 +204,24 @@ const manifestProjectionSchema = z.object({
   entries: z.array(manifestEntrySchema),
   entryPath: z.string(),
   routingMode: z.enum(["static", "spa"]),
+}).strict();
+const artifactRelationsSchema = z.object({
+  relations: z.array(z.object({
+    artifact: z.object({
+      accessSetting: accessSettingSchema,
+      archivedAt: z.string().nullable(),
+      id: z.string(),
+      name: z.string(),
+      projectId: z.string(),
+    }).strict(),
+    createdAt: z.string(),
+    links: z.object({review: z.url()}).strict(),
+    relation: z.enum([
+      artifactRelationKinds.continues,
+      "continued_by",
+      artifactRelationKinds.related,
+    ]),
+  }).strict()),
 }).strict();
 const artifactStateSchema = z.object({
   artifact: artifactRecordSchema,
@@ -1475,6 +1495,68 @@ export function createArtifactMcpServer(
             })
           ),
         ),
+      ),
+    })),
+  );
+
+  registerNudgedTool(
+    "artifact_relation_list",
+    {
+      title: "List related artifacts",
+      description:
+        "List the artifacts one artifact continues, is continued by, or is related to. When it is continued by another, that one is usually the newer word on the subject. Artifacts the caller may not see are left out without a trace.",
+      inputSchema: z.object({
+        artifactId: artifactIdSchema,
+        projectId: optionalProjectIdSchema,
+      }).strict(),
+      outputSchema: artifactRelationsSchema,
+      annotations: readOnlyAnnotations,
+    },
+    async (input) => toolResult(async () => ({
+      relations: artifactRelationResponse(
+        await runMcpApplicationEffect(
+          dependencies,
+          ArtifactManagementService.use((management) =>
+            management.listRelations({...input, principal: identity.principal})
+          ),
+        ),
+        applicationUrl,
+      ),
+    })),
+  );
+
+  registerNudgedTool(
+    "artifact_set_relation",
+    {
+      title: "Relate two artifacts",
+      description:
+        "Say that an artifact continues another one, such as a new analysis after a fix, or that the two are related; none removes the relation. Two artifacts have at most one relation, and Review shows it on both. The caller must manage artifactId and see relatedArtifactId, which may be in another project. For a new revision of the same document publish a new version instead.",
+      inputSchema: z.object({
+        artifactId: artifactIdSchema,
+        projectId: optionalProjectIdSchema,
+        relatedArtifactId: artifactIdSchema,
+        relation: z.enum([
+          artifactRelationKinds.continues,
+          artifactRelationKinds.related,
+          "none",
+        ]),
+      }).strict(),
+      outputSchema: artifactRelationsSchema,
+      annotations: idempotentWriteAnnotations,
+    },
+    async ({relation, ...input}) => toolResult(async () => ({
+      relations: artifactRelationResponse(
+        await runMcpApplicationEffect(
+          dependencies,
+          ArtifactManagementService.use((management) =>
+            management.setRelation({
+              ...input,
+              kind: relation === "none" ? null : relation,
+              principal: identity.principal,
+            })
+          ),
+        ),
+        applicationUrl,
       ),
     })),
   );

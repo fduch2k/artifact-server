@@ -22,6 +22,7 @@ import {
   ProjectArchived,
   ProjectNotFound,
 } from "../core/errors.js";
+import type {ArtifactRelation} from "../core/artifact-relations.js";
 import type {CatalogEntry} from "../core/catalog-search.js";
 import {principalKinds} from "../core/identity.js";
 import type {
@@ -111,6 +112,7 @@ import type {
   GrantArtifactAccess,
   ListAgentDispatches,
   ListArtifactActions,
+  ListArtifactRelations,
   ListArtifacts,
   ListCatalogEntries,
   ListCommentThreads,
@@ -129,6 +131,7 @@ import type {
   MoveArtifact,
   RevokeArtifactAccess,
   SetArtifactArchived,
+  SetArtifactRelation,
   SetProjectArchive,
   SourceBindingRepository,
   SourceBindingWrite,
@@ -148,6 +151,16 @@ import {
   coveredByGitHistory,
   heldByAgent,
 } from "./artifact-move.js";
+import {
+  activeRelationRowSchema,
+  activeRelationSql,
+  artifactRelationRowSchema,
+  artifactRelationSqliteStatements,
+  endRelationSql,
+  insertRelationSql,
+  relatedArtifactsSql,
+  sameRelation,
+} from "./artifact-relation-storage.js";
 import {requiredSqliteSchemaVersion} from "./sqlite-schema.js";
 import type {
   ListPublicLinks,
@@ -2039,6 +2052,43 @@ export class SqliteArtifactRepository implements
         return {...artifact, archivedAt};
       }),
     );
+  }
+
+  setArtifactRelation(command: SetArtifactRelation): Promise<boolean> {
+    return Promise.resolve().then(() =>
+      this.#transaction(() => {
+        const {artifactId, authorizedByPrincipalId, createdAt, principalId, relatedArtifactId} =
+          command;
+        const pair = [artifactId, relatedArtifactId, artifactId, relatedArtifactId] as const;
+        const current = activeRelationRowSchema.nullable().parse(
+          this.#database.prepare(activeRelationSql).get(...pair) ?? null,
+        );
+        if (sameRelation(current, command)) return false;
+        this.#database.prepare(endRelationSql)
+          .run(principalId, authorizedByPrincipalId, createdAt, ...pair);
+        if (command.kind === null) return true;
+        const inserted = this.#database.prepare(insertRelationSql).run(
+          command.kind, principalId, authorizedByPrincipalId, createdAt, relatedArtifactId, artifactId,
+        );
+        if (inserted.changes !== 1) throw new ArtifactNotFound({message: "The artifact does not exist."});
+        return true;
+      }),
+    );
+  }
+
+  listArtifactRelations(
+    command: ListArtifactRelations,
+  ): Promise<readonly ArtifactRelation[]> {
+    return Promise.resolve().then(() =>
+      z.array(artifactRelationRowSchema).parse(
+        this.#database
+          .prepare(`${relatedArtifactsSql} AND ${restrictedScopeSql("other")}
+            ORDER BY relation.created_at DESC, relation.id`)
+          .all(
+            command.artifactId, command.artifactId, command.artifactId,
+            ...restrictedScopeParameters(command.restrictedScope),
+          ),
+      ));
   }
 
   moveArtifact(command: MoveArtifact): Promise<ArtifactRecord> {
@@ -5584,6 +5634,7 @@ export class SqliteArtifactRepository implements
     this.#addArtifactGrantsIfMissing();
     this.#addArtifactArchiveIfMissing();
     this.#allowArtifactMoves();
+    for (const statement of artifactRelationSqliteStatements) this.#database.exec(statement);
     this.#database.exec(`
       CREATE INDEX IF NOT EXISTS projects_active_created
         ON projects (archived_at, created_at, id);

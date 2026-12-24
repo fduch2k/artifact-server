@@ -762,6 +762,42 @@ const addArtifactArchiveAndMove = Effect.gen(function*() {
   }
 });
 
+/** Relate artifacts to each other, keeping who made and who ended each relation. */
+const addArtifactRelations = Effect.gen(function*() {
+  const sql = yield* SqlClient;
+  const statements = [
+    `CREATE TABLE artifact_relations (
+      installation_id TEXT NOT NULL,
+      id TEXT NOT NULL DEFAULT gen_random_uuid()::text,
+      artifact_id TEXT NOT NULL,
+      related_artifact_id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('continues', 'related')),
+      created_by_principal_id TEXT NOT NULL,
+      created_authorized_by_principal_id TEXT,
+      created_at TEXT NOT NULL,
+      removed_by_principal_id TEXT,
+      removed_authorized_by_principal_id TEXT,
+      removed_at TEXT,
+      PRIMARY KEY (installation_id, id),
+      FOREIGN KEY (installation_id, artifact_id) REFERENCES artifacts(installation_id, id),
+      FOREIGN KEY (installation_id, related_artifact_id)
+        REFERENCES artifacts(installation_id, id),
+      CHECK (artifact_id <> related_artifact_id),
+      CHECK ((removed_at IS NULL) = (removed_by_principal_id IS NULL))
+    )`,
+    `CREATE UNIQUE INDEX artifact_relations_active_pair ON artifact_relations (
+      installation_id,
+      LEAST(artifact_id, related_artifact_id),
+      GREATEST(artifact_id, related_artifact_id)
+    ) WHERE removed_at IS NULL`,
+    `CREATE INDEX artifact_relations_active_source
+      ON artifact_relations (installation_id, artifact_id) WHERE removed_at IS NULL`,
+    `CREATE INDEX artifact_relations_active_target
+      ON artifact_relations (installation_id, related_artifact_id) WHERE removed_at IS NULL`,
+  ] as const;
+  for (const statement of statements) yield* sql.unsafe(statement);
+});
+
 const migrationLoader = Migrator.fromRecord({
   "0001_initial_shared_schema": initialSchema,
   "0002_project_scoped_artifacts": addProjectScope,
@@ -779,10 +815,11 @@ const migrationLoader = Migrator.fromRecord({
   "0014_artifact_owner": addArtifactOwner,
   "0015_artifact_grants": addArtifactGrants,
   "0016_artifact_archive_and_move": addArtifactArchiveAndMove,
+  "0017_artifact_relations": addArtifactRelations,
 });
 
 /** Schema revision required by this Artifact Server build. */
-export const requiredPostgresSchemaVersion = 16;
+export const requiredPostgresSchemaVersion = 17;
 
 /** Migration compatibility observed without changing Postgres. */
 export interface PostgresMigrationStatus {
@@ -885,6 +922,9 @@ export const readPostgresMigrationStatus = Effect.gen(function*() {
   }, {
     migration_id: 16,
     name: "artifact_archive_and_move",
+  }, {
+    migration_id: 17,
+    name: "artifact_relations",
   }] as const;
   const observedRequiredHistory = rows.filter(
     (row) => row.migration_id <= requiredPostgresSchemaVersion,

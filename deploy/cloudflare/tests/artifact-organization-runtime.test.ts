@@ -56,6 +56,12 @@ describe("Cloudflare D1 archive and move", () => {
     await returnToPreviousSchema();
     worker = await startWorker();
 
+    // A relation reads from both sides, and saying it again adds nothing.
+    const relation = `${path}/relations/${there.artifact.id}`;
+    await send("PUT", relation, {relation: "continues"});
+    await send("PUT", relation, {relation: "continues"});
+    expect(await relations(there.artifact.id)).toEqual(["continued_by Here"]);
+
     const archived = await send("PATCH", `${path}/archived`, {archived: true});
     expect(artifactSchema.parse(await archived.json()).artifact.archivedAt).not.toBeNull();
     expect(await names("artifacts")).toEqual([]);
@@ -72,6 +78,11 @@ describe("Cloudflare D1 archive and move", () => {
     ]});
     expect(artifactSchema.parse(await (await read(path)).json()).artifact)
       .toEqual({archivedAt: null, projectId: team});
+    expect(await relations(here.artifact.id)).toEqual(["continues There"]);
+    await send("PUT", relation, {relation: "related"});
+    expect(await relations(there.artifact.id)).toEqual(["related Here"]);
+    await send("DELETE", relation, {});
+    expect(await relations(there.artifact.id)).toEqual([]);
     const comment = await (await read(`${path}/comments/${thread}`)).text();
     expect(comment).toContain("Stays with it.");
     expect(comment).toContain("Agreed.");
@@ -98,6 +109,7 @@ async function returnToPreviousSchema(): Promise<void> {
       expect(previous).not.toContain("'unarchive'");
       database.exec(`
         PRAGMA foreign_keys = OFF;
+        DROP TABLE artifact_relations;
         ALTER TABLE artifacts DROP COLUMN archived_at;
         ${previous};
         INSERT INTO actions_previous SELECT * FROM actions;
@@ -137,6 +149,13 @@ async function publish(name: string, projectId: string) {
     method: "POST",
   });
   return publicationSchema.parse(await committed.json());
+}
+
+async function relations(artifactId: string): Promise<string[]> {
+  return z.object({relations: z.array(z.object({
+    artifact: z.object({name: z.string()}), relation: z.string(),
+  }))}).parse(await (await read(`/api/v1/artifacts/${artifactId}/relations`)).json())
+    .relations.map(({artifact, relation}) => `${relation} ${artifact.name}`);
 }
 
 async function names(query: string): Promise<string[]> {
