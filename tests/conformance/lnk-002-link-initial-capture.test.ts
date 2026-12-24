@@ -94,7 +94,9 @@ const artifactPageSchema = z.object({
 const actionPageSchema = z.object({
   actions: z.array(z.object({
     action: z.string(),
+    actor: z.object({label: z.string()}).nullable(),
     artifactId: z.string().min(1),
+    authorizer: z.object({label: z.string()}).nullable(),
     authorizedByPrincipalId: z.string().nullable(),
     createdAt: z.iso.datetime(),
     id: z.string().min(1),

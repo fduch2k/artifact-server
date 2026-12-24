@@ -29,7 +29,9 @@ const agentPrincipalId = "service:key_publisher";
 
 const actionRecordSchema = z.object({
   action: z.string(),
+  actor: z.object({label: z.string()}).nullable(),
   artifactId: z.string(),
+  authorizer: z.object({label: z.string()}).nullable(),
   authorizedByPrincipalId: z.string().nullable(),
   createdAt: z.iso.datetime(),
   id: z.string(),
