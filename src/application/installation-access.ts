@@ -14,8 +14,7 @@ import {
   memberKeyDisplayName,
   type PrincipalAttribution,
   type PrincipalDirectorySnapshot,
-  servicePrincipalIdPrefix,
-} from "../core/principal-attribution.js";
+  } from "../core/principal-attribution.js";
 import {
   AuthenticationRequired,
   AuthorizationDenied,
@@ -64,6 +63,7 @@ import {
   type PrincipalCapability,
   type PrincipalKind,
 } from "../core/identity.js";
+import type {PrincipalNames} from "../core/identity-ports.js";
 
 const allCapabilities = Object.values(principalCapabilities);
 const millisecondsPerDay = 24 * 60 * 60 * 1_000;
@@ -163,6 +163,10 @@ export interface InstallationIdentityRepository {
     tokenDigest: string,
     requestTime: string,
   ) => Effect.Effect<ApplicationSession | null, IdentityRepositoryFailure>;
+  readonly findPrincipalNames: (
+    installationId: string,
+    principalIds: readonly string[],
+  ) => Effect.Effect<PrincipalNames, IdentityRepositoryFailure>;
   readonly hasMembers: (
     installationId: string,
   ) => Effect.Effect<boolean, IdentityRepositoryFailure>;
@@ -1132,13 +1136,10 @@ function makeInstallationAccessService(
   )(function*(reader: Principal, principalIds: readonly string[]) {
     const unique = [...new Set(principalIds)];
     if (unique.length === 0) return new Map<string, PrincipalAttribution>();
-    const needsKeys = unique.some((id) => id.startsWith(servicePrincipalIdPrefix));
-    const [members, keys] = yield* Effect.all([
-      dependencies.repository.listMembers(dependencies.installationId),
-      needsKeys
-        ? dependencies.repository.listApiKeys(dependencies.installationId)
-        : Effect.succeed([]),
-    ], {concurrency: 2});
+    const {members, serviceKeys} = yield* dependencies.repository.findPrincipalNames(
+      dependencies.installationId,
+      unique,
+    );
     const directory: PrincipalDirectorySnapshot = {
       members: new Map(members.map((member) => [member.id, {
         active: member.status === memberStatuses.active,
@@ -1146,9 +1147,7 @@ function makeInstallationAccessService(
         email: member.email,
       }])),
       serviceKeyNames: new Map(
-        keys
-          .filter((key) => key.principalKind === principalKinds.service)
-          .map((key) => [key.principalId, key.name]),
+        serviceKeys.map((key) => [key.principalId, key.name]),
       ),
     };
     // The same rule as the member directory: people see people's emails.

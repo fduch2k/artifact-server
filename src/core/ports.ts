@@ -1,3 +1,4 @@
+import type {CatalogEntry} from "./catalog-search.js";
 import type {
   AccessSetting,
   AgentDispatchCreation,
@@ -264,6 +265,8 @@ export interface ArtifactGrantChange {
 export interface ListArtifacts {
   readonly comments: "all" | "with" | "without";
   readonly cursor: PageCursor | null;
+  /** Only these artifacts, when supplied. */
+  readonly ids?: readonly string[];
   readonly limit: number;
   readonly projectId: string;
   /** Which restricted artifacts the reader may see; others are filtered out. */
@@ -273,6 +276,13 @@ export interface ListArtifacts {
   readonly sort: "comments" | "newest";
   /** Exact normalized tag filters. An artifact matches when it has any selected tag. */
   readonly tags: readonly string[];
+}
+
+/** Values used to read every artifact a catalog search looks through. */
+export interface ListCatalogEntries {
+  readonly projectId: string;
+  /** Which restricted artifacts the reader may see; others are filtered out. */
+  readonly restrictedScope: RestrictedArtifactScope;
 }
 
 /** Values used to read one bounded page of artifact actions. */
@@ -773,6 +783,7 @@ export interface ArtifactRepository {
   ): Promise<VersionContent | null>;
   listArtifactActions(command: ListArtifactActions): Promise<ArtifactActionPage>;
   listArtifacts(command: ListArtifacts): Promise<ArtifactPage>;
+  listCatalogEntries(command: ListCatalogEntries): Promise<readonly CatalogEntry[]>;
   listArtifactVersions(
     projectId: string,
     artifactId: string,

@@ -101,6 +101,7 @@ import type {
   ListAgentDispatches,
   ListArtifactActions,
   ListArtifacts,
+  ListCatalogEntries,
   ListCommentThreads,
   MarkDispatchDelivered,
   MarkDispatchFailed,
@@ -117,6 +118,7 @@ import type {
   UpdateCommentReply,
   UpdateCommentThread,
 } from "../core/ports.js";
+import type {CatalogEntry} from "../core/catalog-search.js";
 import {principalKinds, type PrincipalKind} from "../core/identity.js";
 import type {
   ProjectGitHistoryProgress,
@@ -254,8 +256,19 @@ const artifactRowSchema = z.object({
   name: z.string(),
   projectId: z.string(),
 });
+const catalogEntryRowSchema = z.object({
+  accessSetting: z.enum(["account_required", "public_link", "restricted"]),
+  commentCount: z.coerce.number().int().nonnegative(),
+  createdAt: z.string(),
+  id: z.string(),
+  normalizedName: z.string(),
+  ownerPrincipalId: z.string().nullable(),
+  tagsJson: z.string().transform((tags) => z.array(z.string()).parse(JSON.parse(tags))),
+  updatedAt: z.string(),
+}).transform(({tagsJson, ...entry}) => ({...entry, tags: tagsJson}));
 const artifactListRowSchema = artifactRowSchema.extend({
   commentCount: z.coerce.number().int().nonnegative(),
+  updatedAt: z.string(),
   versionCount: z.coerce.number().int().positive(),
 });
 const artifactTagRowSchema = z.object({artifactId: z.string(), tag: z.string()});
@@ -1907,6 +1920,56 @@ export class PostgresArtifactRepository implements
     }));
   }
 
+  /** Read what a catalog search needs from every artifact the reader may see. */
+  async listCatalogEntries(
+    command: ListCatalogEntries,
+  ): Promise<readonly CatalogEntry[]> {
+    const installationId = this.#installationId;
+    return this.#database.run(Effect.gen({self: this}, function*() {
+      const sql = yield* SqlClient;
+      const rows = yield* sql.unsafe<object>(
+        `SELECT id, search_name AS "normalizedName",
+          ${accessSettingSql("", "postgres")} AS "accessSetting",
+          owner_principal_id AS "ownerPrincipalId",
+          created_at AS "createdAt",
+          (
+            SELECT MAX(versions.created_at) FROM versions
+            WHERE versions.installation_id = artifacts.installation_id
+              AND versions.project_id = artifacts.project_id
+              AND versions.artifact_id = artifacts.id
+          ) AS "updatedAt",
+          (
+            SELECT COUNT(*)::int FROM comment_threads
+            WHERE comment_threads.installation_id = artifacts.installation_id
+              AND comment_threads.project_id = artifacts.project_id
+              AND comment_threads.artifact_id = artifacts.id
+          ) AS "commentCount",
+          (
+            SELECT COALESCE(jsonb_agg(tag), '[]'::jsonb)::text FROM artifact_tags
+            WHERE artifact_tags.installation_id = artifacts.installation_id
+              AND artifact_tags.artifact_id = artifacts.id
+          ) AS "tagsJson"
+        FROM artifacts
+        WHERE installation_id = $1 AND project_id = $2
+          AND deleted_at IS NULL
+          AND (NOT restricted OR $3::int = 1
+            OR owner_principal_id = $4::text
+            OR EXISTS (
+              SELECT 1 FROM artifact_grants access_grant
+              WHERE access_grant.installation_id = artifacts.installation_id
+                AND access_grant.artifact_id = artifacts.id
+                AND access_grant.principal_id = $5::text
+            ))`,
+        [
+          installationId,
+          command.projectId,
+          ...restrictedScopeParameters(command.restrictedScope),
+        ],
+      );
+      return z.array(catalogEntryRowSchema).parse(rows);
+    }));
+  }
+
   async listArtifacts(command: ListArtifacts): Promise<ArtifactPage> {
     const installationId = this.#installationId;
     return this.#database.run(Effect.gen({self: this}, function*() {
@@ -1952,9 +2015,12 @@ export class PostgresArtifactRepository implements
       const limitPlaceholder = command.sort === "comments" ? "$8" : "$7";
       // Appended after the limit so the existing placeholders keep their numbers.
       queryParameters.push(...restrictedScopeParameters(command.restrictedScope));
-      const restrictedAllPlaceholder = `$${queryParameters.length - 2}`;
-      const restrictedOwnerPlaceholder = `$${queryParameters.length - 1}`;
-      const restrictedGranteePlaceholder = `$${queryParameters.length}`;
+      const restrictedPlaceholders = queryParameters.length;
+      queryParameters.push(command.ids === undefined ? null : JSON.stringify(command.ids));
+      const idsPlaceholder = `$${queryParameters.length}`;
+      const restrictedAllPlaceholder = `$${restrictedPlaceholders - 2}`;
+      const restrictedOwnerPlaceholder = `$${restrictedPlaceholders - 1}`;
+      const restrictedGranteePlaceholder = `$${restrictedPlaceholders}`;
       const rows = yield* sql.unsafe<object>(
         `SELECT * FROM (
           SELECT id, project_id AS "projectId", name,
@@ -1974,7 +2040,13 @@ export class PostgresArtifactRepository implements
               WHERE versions.installation_id = artifacts.installation_id
                 AND versions.project_id = artifacts.project_id
                 AND versions.artifact_id = artifacts.id
-            ) AS "versionCount"
+            ) AS "versionCount",
+            (
+              SELECT MAX(versions.created_at) FROM versions
+              WHERE versions.installation_id = artifacts.installation_id
+                AND versions.project_id = artifacts.project_id
+                AND versions.artifact_id = artifacts.id
+            ) AS "updatedAt"
           FROM artifacts
           WHERE installation_id = $1 AND project_id = $2
             AND deleted_at IS NULL
@@ -1986,6 +2058,8 @@ export class PostgresArtifactRepository implements
                   AND access_grant.artifact_id = artifacts.id
                   AND access_grant.principal_id = ${restrictedGranteePlaceholder}::text
               ))
+            AND (${idsPlaceholder}::jsonb IS NULL
+              OR id IN (SELECT jsonb_array_elements_text(${idsPlaceholder}::jsonb)))
             AND ($3::text IS NULL
               OR strpos(search_name, $3) > 0
               OR EXISTS (

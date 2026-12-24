@@ -71,6 +71,7 @@ import {
   liveContentToken,
   type LiveReadGrant,
 } from "../application/linked-artifacts.js";
+import {catalogProperties, catalogSorts} from "../core/catalog-search.js";
 import {
   AuthenticationRequired,
   AuthorizationDenied,
@@ -408,6 +409,15 @@ const artifactPageQuerySchema = pageQuerySchema.extend({
   sort: z.enum(["comments", "newest"]).default("newest"),
   tags: z.array(z.string().max(200)).max(20).default([]),
 });
+const catalogQuerySchema = z.object({
+  allTag: z.array(z.string().max(200)).max(20),
+  cursor: z.string().max(1_024).optional(),
+  has: z.array(z.enum(catalogProperties)).max(catalogProperties.length),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  projectId: z.string().optional(),
+  q: z.string().max(200).default(""),
+  sort: z.enum(catalogSorts).default("updated"),
+}).strict();
 const publicLinksPageQuerySchema = pageQuerySchema.omit({search: true});
 const makePublicLinkPrivateItemSchema = z.object({
   artifactId: z.string().min(1).max(200),
@@ -1854,6 +1864,44 @@ export function createHttpApp(
       listed.page,
       listed.attributions,
     ));
+  });
+
+  app.get("/api/v1/catalog", async (context) => {
+    const query = catalogQuerySchema.parse({
+      ...context.req.query(),
+      allTag: context.req.queries("allTag") ?? [],
+      has: context.req.queries("has") ?? [],
+    });
+    const found = await runHttpApplicationEffect(
+      context,
+      dependencies,
+      Effect.gen(function*() {
+        const management = yield* ArtifactManagementService;
+        const page = yield* management.searchCatalog({
+          cursor: decodePageCursor(query.cursor),
+          limit: query.limit,
+          principal: context.get("principal"),
+          projectId: requestedProjectId(context),
+          properties: query.has,
+          sort: query.sort,
+          tags: query.allTag,
+          text: query.q,
+        });
+        const attributions = yield* attributeReadPrincipals(
+          context.get("principal"),
+          page.items.map((artifact) => artifact.ownerPrincipalId),
+        );
+        return {attributions, page};
+      }),
+    );
+    return context.json({
+      ...artifactPageResponse(
+        responseApplicationUrl(context, dependencies),
+        found.page,
+        found.attributions,
+      ),
+      catalog: found.page.catalog,
+    });
   });
 
   app.get("/api/v1/artifacts/:artifactId", async (context) => {
@@ -3667,7 +3715,7 @@ function artifactPageResponse(
   attributions: ReadonlyMap<string, PrincipalAttribution>,
 ) {
   return {
-    artifacts: page.items.map(({commentCount, versionCount, ...artifact}) => ({
+    artifacts: page.items.map(({commentCount, updatedAt, versionCount, ...artifact}) => ({
       artifact,
       commentCount,
       links: {
@@ -3678,6 +3726,7 @@ function artifactPageResponse(
         ).toString(),
       },
       owner: ownerAttribution(artifact, attributions),
+      updatedAt,
       versionCount,
     })),
     nextCursor: encodePageCursor(page.nextCursor),

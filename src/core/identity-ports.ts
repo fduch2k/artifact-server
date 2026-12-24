@@ -6,6 +6,12 @@ import type {
   StoredManagedApiKey,
 } from "./installation-identity.js";
 
+/** Members and service keys found for a set of principals. */
+export interface PrincipalNames {
+  readonly members: readonly InstallationMember[];
+  readonly serviceKeys: readonly Pick<ManagedApiKey, "name" | "principalId">[];
+}
+
 /** Values persisted when admitting one installation member. */
 export interface AdmitMemberRecord {
   readonly createdAt: string;
@@ -93,6 +99,11 @@ export interface IdentityRepository {
     provider: string,
     subject: string,
   ): Promise<InstallationMember | null>;
+  /** The names behind these principals; principals without a record are left out. */
+  findPrincipalNames(
+    installationId: string,
+    principalIds: readonly string[],
+  ): Promise<PrincipalNames>;
   hasMembers(installationId: string): Promise<boolean>;
   listApiKeys(installationId: string): Promise<readonly ManagedApiKey[]>;
   listMembers(installationId: string): Promise<readonly InstallationMember[]>;

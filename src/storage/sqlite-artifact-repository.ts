@@ -22,6 +22,7 @@ import {
   ProjectArchived,
   ProjectNotFound,
 } from "../core/errors.js";
+import type {CatalogEntry} from "../core/catalog-search.js";
 import {principalKinds} from "../core/identity.js";
 import type {
   ProjectGitHistoryProgress,
@@ -111,6 +112,7 @@ import type {
   ListAgentDispatches,
   ListArtifactActions,
   ListArtifacts,
+  ListCatalogEntries,
   ListCommentThreads,
   MarkDispatchDelivered,
   MarkDispatchFailed,
@@ -285,8 +287,19 @@ const artifactRowSchema = z.object({
   name: z.string(),
   projectId: z.string(),
 });
+const catalogEntryRowSchema = z.object({
+  accessSetting: z.enum(["account_required", "public_link", "restricted"]),
+  commentCount: z.number().int().nonnegative(),
+  createdAt: z.string(),
+  id: z.string(),
+  normalizedName: z.string(),
+  ownerPrincipalId: z.string().nullable(),
+  tagsJson: z.string().transform((tags) => z.array(z.string()).parse(JSON.parse(tags))),
+  updatedAt: z.string(),
+}).transform(({tagsJson, ...entry}) => ({...entry, tags: tagsJson}));
 const artifactListRowSchema = artifactRowSchema.extend({
   commentCount: z.number().int().nonnegative(),
+  updatedAt: z.string(),
   versionCount: z.number().int().positive(),
 });
 const artifactTagRowSchema = z.object({
@@ -2147,6 +2160,7 @@ export class SqliteArtifactRepository implements
       const orderSql = command.sort === "comments"
         ? "commentCount DESC, createdAt DESC, id DESC"
         : "createdAt DESC, id DESC";
+      const idsJson = command.ids === undefined ? null : JSON.stringify(command.ids);
       const tagFilterJson = command.tags.length === 0
         ? null
         : JSON.stringify(command.tags);
@@ -2172,11 +2186,17 @@ export class SqliteArtifactRepository implements
                 SELECT COUNT(*) FROM versions
                 WHERE versions.project_id = artifacts.project_id
                   AND versions.artifact_id = artifacts.id
-              ) AS versionCount
+              ) AS versionCount,
+              (
+                SELECT MAX(versions.created_at) FROM versions
+                WHERE versions.project_id = artifacts.project_id
+                  AND versions.artifact_id = artifacts.id
+              ) AS updatedAt
             FROM artifacts
             WHERE project_id = ?
               AND deleted_at IS NULL
               AND ${restrictedScopeSql("artifacts")}
+              AND (? IS NULL OR id IN (SELECT value FROM json_each(?)))
               AND (
                 ? IS NULL
                 OR instr(search_name, ?) > 0
@@ -2202,6 +2222,8 @@ export class SqliteArtifactRepository implements
         .all(
           command.projectId,
           ...restrictedScopeParameters(command.restrictedScope),
+          idsJson,
+          idsJson,
           command.search ?? null,
           command.search ?? null,
           command.search ?? null,
@@ -2215,6 +2237,43 @@ export class SqliteArtifactRepository implements
         command.limit,
         command.sort === "comments" ? ({commentCount}) => commentCount : null,
       );
+    });
+  }
+
+  /** Read what a catalog search needs from every artifact the reader may see. */
+  listCatalogEntries(command: ListCatalogEntries): Promise<readonly CatalogEntry[]> {
+    return Promise.resolve().then(() => {
+      const rows = this.#database
+        .prepare(
+          `SELECT
+            id,
+            search_name AS normalizedName,
+            ${accessSettingSql()} AS accessSetting,
+            owner_principal_id AS ownerPrincipalId,
+            created_at AS createdAt,
+            (
+              SELECT MAX(versions.created_at) FROM versions
+              WHERE versions.project_id = artifacts.project_id
+                AND versions.artifact_id = artifacts.id
+            ) AS updatedAt,
+            (
+              SELECT COUNT(*) FROM comment_threads
+              WHERE comment_threads.project_id = artifacts.project_id
+                AND comment_threads.artifact_id = artifacts.id
+            ) AS commentCount,
+            (
+              SELECT json_group_array(tag) FROM artifact_tags
+              WHERE artifact_tags.artifact_id = artifacts.id
+            ) AS tagsJson
+          FROM artifacts
+          WHERE project_id = ? AND deleted_at IS NULL
+            AND ${restrictedScopeSql("artifacts")}`,
+        )
+        .all(
+          command.projectId,
+          ...restrictedScopeParameters(command.restrictedScope),
+        );
+      return z.array(catalogEntryRowSchema).parse(rows);
     });
   }
 

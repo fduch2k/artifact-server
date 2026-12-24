@@ -298,6 +298,29 @@ describe("Cloudflare D1 comments", () => {
         `${origin}/api/v1/artifacts?comments=without`,
       )).json());
     expect(uncommentedCatalog.artifacts).toEqual([]);
+    // ART-113, ART-114: the same words, tags, and counts as on the other stores.
+    const catalogSchema = z.object({
+      artifacts: z.array(z.object({artifact: z.object({id: z.string(), name: z.string()})})),
+      catalog: z.object({
+        propertyCounts: z.object({commented: z.number(), mine: z.number()}),
+        total: z.number(),
+      }),
+    });
+    const everything = catalogSchema.parse(
+      await (await authenticatedFetch(worker, `${origin}/api/v1/catalog`)).json(),
+    );
+    expect(everything.catalog).toMatchObject({propertyCounts: {commented: 1}, total: 1});
+    const word = everything.artifacts.at(0)?.artifact.name.split(" ").at(-1) ?? "";
+    const byWord = catalogSchema.parse(await (await authenticatedFetch(
+      worker,
+      `${origin}/api/v1/catalog?has=commented&q=${encodeURIComponent(word.slice(0, 3))}`,
+    )).json());
+    expect(byWord.artifacts.map(({artifact}) => artifact.id)).toEqual([artifactId]);
+    const missed = catalogSchema.parse(await (await authenticatedFetch(
+      worker,
+      `${origin}/api/v1/catalog?q=nowhere&allTag=absent`,
+    )).json());
+    expect(missed).toMatchObject({artifacts: [], catalog: {total: 0}});
 
     const openOnly = threadPageSchema.parse(
       await (await authenticatedFetch(worker, `${threadsUrl}?state=open`)).json(),

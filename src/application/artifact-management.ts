@@ -9,6 +9,7 @@ import {
 } from "./authorization.js";
 import { parseIdempotencyKey } from "./idempotency-key.js";
 import {
+  normalizeArtifactSearchText,
   normalizeArtifactTag,
   parseArtifactTags,
 } from "./artifact-tags.js";
@@ -22,6 +23,13 @@ import {
   ArtifactVisibilityService,
   type VisibleArtifact,
 } from "./artifact-visibility.js";
+import {
+  type CatalogAnswer,
+  type CatalogEntry,
+  type CatalogProperty,
+  type CatalogSort,
+  searchCatalog,
+} from "../core/catalog-search.js";
 import {
   type ArtifactNotFound,
   type ArtifactMutationConflict,
@@ -67,6 +75,7 @@ import type {
   GrantArtifactAccess,
   ListArtifactActions,
   ListArtifacts,
+  ListCatalogEntries,
   RestoreArtifactVersion,
   RevokeArtifactAccess,
   TransferArtifactOwnership,
@@ -147,6 +156,24 @@ export interface ListArtifactsCommand {
   readonly tags: readonly string[];
 }
 
+/** Input for one catalog search over the artifacts the caller may see. */
+export interface SearchCatalogCommand {
+  readonly cursor: PageCursor | null;
+  readonly limit: number;
+  readonly principal: Principal;
+  readonly projectId: string | null;
+  readonly properties: readonly CatalogProperty[];
+  readonly sort: CatalogSort;
+  /** Every one of these tags must be on the artifact. */
+  readonly tags: readonly string[];
+  readonly text: string;
+}
+
+/** One page of a catalog search, with the choices that would narrow it. */
+export interface CatalogPage extends ArtifactPage {
+  readonly catalog: Omit<CatalogAnswer, "ids" | "next">;
+}
+
 /** Input for listing one artifact's attributed mutation history. */
 export interface ListArtifactActionsCommand extends ReadArtifactCommand {
   readonly cursor: PageCursor | null;
@@ -224,6 +251,9 @@ export interface ArtifactManagementRepository {
   readonly listArtifacts: (
     command: ListArtifacts,
   ) => Effect.Effect<ArtifactPage, ArtifactRepositoryFailure>;
+  readonly listCatalogEntries: (
+    command: ListCatalogEntries,
+  ) => Effect.Effect<readonly CatalogEntry[], ArtifactRepositoryFailure>;
   readonly restoreVersion: (
     command: RestoreArtifactVersion,
   ) => Effect.Effect<
@@ -318,6 +348,10 @@ interface ArtifactManagementOperations {
   readonly listArtifacts: (
     command: ListArtifactsCommand,
   ) => Effect.Effect<ArtifactPage, ArtifactManagementFailure>;
+  /** Find artifacts by words, tags, and properties, and count what narrows them. */
+  readonly searchCatalog: (
+    command: SearchCatalogCommand,
+  ) => Effect.Effect<CatalogPage, ArtifactManagementFailure>;
   readonly restoreVersion: (
     command: RestoreArtifactVersionCommand,
   ) => Effect.Effect<ArtifactState, ArtifactManagementFailure>;
@@ -506,6 +540,64 @@ function makeArtifactManagementService(
         sort,
         tags,
       });
+    },
+  );
+
+  const searchCatalogPage = Effect.fn("ArtifactManagementService.searchCatalog")(
+    function*(command: SearchCatalogCommand) {
+      const limit = yield* requirePageSize(command.limit);
+      const {cursor} = command;
+      if (cursor !== null && cursor.rank === undefined) {
+        return yield* new InvalidPagination({
+          message: "The artifact page cursor does not belong to a catalog search.",
+        });
+      }
+      yield* authorization.requireArtifactListing(command.principal);
+      const tags = yield* parseArtifactTags(command.tags);
+      const project = yield* resolveProjectForRead(
+        command.principal,
+        command.projectId,
+      );
+      const restrictedScope = visibility.listingScope(command.principal);
+      const entries = yield* dependencies.repository.listCatalogEntries({
+        projectId: project.id,
+        restrictedScope,
+      });
+      const {ids, next, ...catalog} = searchCatalog(
+        entries,
+        {
+          properties: command.properties,
+          sort: command.sort,
+          tags,
+          text: normalizeArtifactSearchText(command.text),
+          viewerPrincipalId: command.principal.id,
+        },
+        cursor === null
+          ? null
+          : {at: cursor.createdAt, id: cursor.id, rank: cursor.rank ?? 0},
+        limit,
+      );
+      const {items} = ids.length === 0
+        ? {items: []}
+        : yield* dependencies.repository.listArtifacts({
+          comments: "all",
+          cursor: null,
+          ids,
+          limit: ids.length,
+          projectId: project.id,
+          restrictedScope,
+          sort: "newest",
+          tags: [],
+        });
+      const byId = new Map(items.map((item) => [item.id, item]));
+      return {
+        catalog,
+        // An artifact deleted between the two reads is left out of the page.
+        items: ids.flatMap((id) => byId.get(id) ?? []),
+        nextCursor: next === null
+          ? null
+          : {createdAt: next.at, id: next.id, rank: next.rank},
+      };
     },
   );
 
@@ -881,6 +973,7 @@ function makeArtifactManagementService(
     grantAccess,
     listArtifactActions,
     listArtifacts,
+    searchCatalog: searchCatalogPage,
     listSharedMembers,
     listVersions,
     // Require a public link at write time. Keep that policy separate from the
