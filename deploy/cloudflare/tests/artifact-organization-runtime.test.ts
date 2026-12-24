@@ -148,7 +148,10 @@ function read(path: string) {
   return worker.fetch(`${origin}${path}`, {headers: {Authorization: `Bearer ${apiToken}`}});
 }
 
-function send(method: string, path: string, body: object) {
+type JsonValue = boolean | null | number | string | readonly JsonValue[] | {readonly [key: string]: JsonValue};
+type RequestBody = {readonly [key: string]: JsonValue};
+
+function send(method: string, path: string, body: RequestBody) {
   return worker.fetch(`${origin}${path}`, {
     body: JSON.stringify(body), headers: mutationHeaders(crypto.randomUUID()), method,
   });
