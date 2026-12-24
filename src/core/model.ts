@@ -20,6 +20,7 @@ export type ReviewMode = (typeof reviewModes)[keyof typeof reviewModes];
 
 /** Artifact mutation kinds persisted in the standalone action history. */
 export const artifactActionKinds = {
+  archive: "archive",
   capture: "capture",
   changeAccess: "change_access",
   changeReviewMode: "change_review_mode",
@@ -32,9 +33,11 @@ export const artifactActionKinds = {
   commentUpdate: "comment_update",
   delete: "delete",
   link: "link",
+  move: "move",
   publish: "publish",
   relink: "relink",
   restore: "restore",
+  unarchive: "unarchive",
 } as const;
 
 /** One persisted artifact mutation kind. */
@@ -80,6 +83,8 @@ export interface ProjectRecord {
 }
 
 export interface ArtifactRecord {
+  /** When it left the default list and search; archiving changes no access. */
+  readonly archivedAt: string | null;
   readonly reviewMode: ReviewMode;
   readonly accessSetting: AccessSetting;
   readonly createdAt: string;

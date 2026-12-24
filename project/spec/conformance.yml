@@ -209,6 +209,20 @@ requirements:
     depends_on: [PRJ-001, PRJ-003]
     evidence: []
 
+  - id: PRJ-102
+    kind: behavior
+    behavior: One or several artifacts move to another active project, each whole or not at all, keeping their IDs, links, versions, comments, tags, access, and history; a move that would take work from an agent or leave Git history behind is refused.
+    owner: artifact-core
+    source: {file: decisions/0153-moving-artifacts.md, anchor: decision}
+    acceptance:
+      behavior: {id: PRJ-102-B, description: "Move two artifacts at once over HTTP and one back over MCP; read their bytes, comments, replies, sharing, tags, and history; repeat the request; publish another version; move an artifact whose retry keys the target project has also used; and open a link that names the old project."}
+      failure: {id: PRJ-102-F, description: "A member who may not see an artifact gets the answer for a missing one; an artifact whose comments an agent holds stays while the others move; a storage failure in the middle of a move leaves every record in the old project; an archived or unknown project receives nothing."}
+    deployments: *all
+    status: implementing
+    proof_gap: PRJ-102-B and PRJ-102-F run over HTTP and MCP against the local SQLite server, and the Review half in headless Chromium. The external-storage and Cloudflare runtime tests move an artifact with its comments and a shared retry key on Postgres and D1 without these IDs. The Git history refusal has no recorded run.
+    depends_on: [PRJ-001, PRJ-101, CMT-001]
+    evidence: []
+
   - id: PRD-004
     kind: constraint
     behavior: Browser, HTTP, MCP, CLI, and Plannotator entry points use the same product and authorization services.
@@ -505,6 +519,20 @@ requirements:
     status: implementing
     proof_gap: ART-117-B and ART-117-F drive the production Review build over a real local server and SQLite in headless Chromium. Firefox, WebKit, and deployment-specific evidence are not recorded.
     depends_on: [ART-112, AUD-001]
+    evidence: []
+
+  - id: ART-118
+    kind: behavior
+    behavior: An archived artifact leaves the default list and search and stays findable as archived; its links, versions, comments, and access do not change, and whoever manages it brings it back.
+    owner: artifact-core
+    source: {file: decisions/0152-artifact-archive.md, anchor: decision}
+    acceptance:
+      behavior: {id: ART-118-B, description: "Archive a public artifact with a comment; the list, the catalog, and artifact_list leave it out while the catalog counts it and has=archived returns only it; its public link, comments, and a new version work; bring it back over MCP and find it in the list again."}
+      failure: {id: ART-118-F, description: "An archived restricted artifact appears in no list, count, or answer of a member who may not see it, and neither they nor a member it is only shared with can change it."}
+    deployments: *all
+    status: implementing
+    proof_gap: ART-118-B and ART-118-F run over HTTP and MCP against the local SQLite server, and the Review half in headless Chromium. The external-storage and Cloudflare runtime tests archive an artifact on Postgres and D1 without these IDs.
+    depends_on: [ART-113, ART-114]
     evidence: []
 
   - id: ART-012

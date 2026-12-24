@@ -97,7 +97,11 @@ import {
   versionBrowserUrl,
   versionFileBrowserUrl,
 } from "../http/artifact-http-links.js";
-import {artifactServerFailureResponse} from "../http/artifact-http-failure.js";
+import {
+  artifactMoveResponse,
+  artifactServerFailureResponse,
+  maximumMovedArtifacts,
+} from "../http/artifact-http-failure.js";
 import {
   renderBundleMessage,
   type BundleItem,
@@ -133,6 +137,7 @@ const declaredFileSchema = z.object({
   size: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
 }).strict();
 const artifactRecordSchema = z.object({
+  archivedAt: z.string().nullable(),
   accessSetting: accessSettingSchema,
   createdAt: z.string(),
   ownerPrincipalId: z.string().nullable(),
@@ -870,7 +875,7 @@ export function createArtifactMcpServer(
     {
       title: "List artifacts",
       description:
-        "Find artifacts visible to the caller. Every word of query must start a word of the name or of a tag; page contents are not searched. Every tag in tags must be on the artifact, and has keeps only the caller's own (mine), publicly linked (public), or commented artifacts. tagChoices lists existing tags with the number of artifacts each would leave: reuse them instead of inventing new ones. Use nextCursor to continue a large result set.",
+        "Find artifacts visible to the caller. Every word of query must start a word of the name or of a tag; page contents are not searched. Every tag in tags must be on the artifact, and has keeps only the caller's own (mine), publicly linked (public), or commented artifacts. Archived artifacts are left out; has: [\"archived\"] finds only them. tagChoices lists existing tags with the number of artifacts each would leave: reuse them instead of inventing new ones. Use nextCursor to continue a large result set.",
       inputSchema: z.object({
         cursor: z.string().max(1_024).nullable().default(null),
         has: z.array(z.enum(catalogProperties)).max(catalogProperties.length).default([]),
@@ -884,6 +889,7 @@ export function createArtifactMcpServer(
       outputSchema: z.object({
         artifacts: z.array(z.object({
           accessSetting: accessSettingSchema,
+          archivedAt: z.string().nullable(),
           browserUrl: z.url(),
           createdAt: z.string(),
           currentVersionId: z.string(),
@@ -922,6 +928,7 @@ export function createArtifactMcpServer(
       return {
         artifacts: page.items.map((artifact) => ({
           accessSetting: artifact.accessSetting,
+          archivedAt: artifact.archivedAt,
           browserUrl: artifactBrowserUrl(applicationUrl, artifact.id),
           createdAt: artifact.createdAt,
           currentVersionId: artifact.currentVersionId,
@@ -1401,6 +1408,75 @@ export function createArtifactMcpServer(
           : null,
       };
     }),
+  );
+
+  registerNudgedTool(
+    "artifact_set_archived",
+    {
+      title: "Archive an artifact or bring it back",
+      description:
+        "Archive an artifact so that it leaves the default list and search, or bring it back with archived: false. Its links, versions, comments, and access do not change: an archived public link still opens. Archive only when the user asks for it.",
+      inputSchema: z.object({
+        archived: z.boolean(),
+        artifactId: artifactIdSchema,
+        idempotencyKey: idempotencyKeySchema,
+        projectId: optionalProjectIdSchema,
+      }).strict(),
+      outputSchema: z.object({artifact: artifactRecordSchema}).strict(),
+      annotations: idempotentWriteAnnotations,
+    },
+    async (input) => toolResult(async () => ({
+      artifact: await runMcpApplicationEffect(
+        dependencies,
+        ArtifactManagementService.use((management) =>
+          management.setArchived({...input, principal: identity.principal})
+        ),
+      ),
+    })),
+  );
+
+  registerNudgedTool(
+    "artifact_move",
+    {
+      title: "Move artifacts to another project",
+      description:
+        "Move one or more artifacts, wherever they are, to an active project from project_list. Each artifact keeps its ID, links, versions, comments, tags, owner, access, and history. Each one moves whole or stays; read every result, because some may be refused. An artifact whose comments an agent is working on, or that Git history covers, is refused.",
+      inputSchema: z.object({
+        artifactIds: z.array(artifactIdSchema).min(1).max(maximumMovedArtifacts),
+        idempotencyKey: idempotencyKeySchema,
+        projectId: z.string().min(1).max(200),
+      }).strict(),
+      outputSchema: z.object({
+        results: z.array(z.discriminatedUnion("status", [
+          z.object({
+            artifactId: z.string(),
+            projectId: z.string(),
+            status: z.literal("moved"),
+          }).strict(),
+          z.object({
+            artifactId: z.string(),
+            error: z.object({code: z.string(), message: z.string()}).strict(),
+            status: z.literal("refused"),
+          }).strict(),
+        ])),
+      }).strict(),
+      annotations: idempotentWriteAnnotations,
+    },
+    async ({artifactIds, idempotencyKey, projectId}) => toolResult(async () => ({
+      results: artifactMoveResponse(
+        await runMcpApplicationEffect(
+          dependencies,
+          ArtifactManagementService.use((management) =>
+            management.moveArtifacts({
+              artifactIds: [...new Set(artifactIds)],
+              idempotencyKey,
+              principal: identity.principal,
+              targetProjectId: projectId,
+            })
+          ),
+        ),
+      ),
+    })),
   );
 
   registerNudgedTool(

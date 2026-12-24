@@ -33,6 +33,8 @@ import {
 } from "../core/catalog-search.js";
 import {
   type ArtifactNotFound,
+  type ArtifactMoveRefused,
+  type ProjectArchived,
   type ArtifactMutationConflict,
   type ArtifactRepositoryFailure,
   AuthorizationDenied,
@@ -61,6 +63,7 @@ import {
   type ArtifactGrant,
   type ArtifactPage,
   type ArtifactRecord,
+  type ProjectRecord,
   type ArtifactState,
   type ArtifactVersion,
   type PageCursor,
@@ -78,7 +81,9 @@ import type {
   ListArtifacts,
   ListCatalogEntries,
   RestoreArtifactVersion,
+  MoveArtifact,
   RevokeArtifactAccess,
+  SetArtifactArchived,
   TransferArtifactOwnership,
 } from "../core/ports.js";
 
@@ -147,6 +152,7 @@ export interface ChangeArtifactTagsCommand extends ReadArtifactCommand {
 
 /** Input for listing active artifacts visible to one principal. */
 export interface ListArtifactsCommand {
+  readonly archived?: "exclude" | "include";
   readonly comments?: "all" | "with" | "without";
   readonly cursor: PageCursor | null;
   readonly limit: number;
@@ -186,6 +192,29 @@ export interface ChangeArtifactGrantCommand extends ReadArtifactCommand {
   readonly idempotencyKey: string;
   readonly memberId: string;
 }
+
+/** Input for archiving one artifact or bringing it back. */
+export interface SetArtifactArchivedCommand extends ReadArtifactCommand {
+  readonly archived: boolean;
+  readonly idempotencyKey: string;
+}
+
+/** Input for moving artifacts, wherever they are, to one active project. */
+export interface MoveArtifactsCommand {
+  readonly artifactIds: readonly string[];
+  readonly idempotencyKey: string;
+  readonly principal: Principal;
+  readonly targetProjectId: string;
+}
+
+/** What became of one artifact in a move: each one moves whole or stays. */
+export type ArtifactMoveResult =
+  | {readonly artifact: ArtifactRecord; readonly artifactId: string; readonly status: "moved"}
+  | {
+    readonly artifactId: string;
+    readonly failure: ArtifactManagementFailure;
+    readonly status: "refused";
+  };
 
 /** One member an artifact is shared with, as its owner or an administrator sees them. */
 export interface SharedMember {
@@ -277,6 +306,23 @@ export interface ArtifactManagementRepository {
     ArtifactGrantChange,
     ArtifactNotFound | IdempotencyConflict | ArtifactRepositoryFailure
   >;
+  readonly setArtifactArchived: (
+    command: SetArtifactArchived,
+  ) => Effect.Effect<
+    ArtifactRecord,
+    ArtifactNotFound | IdempotencyConflict | ArtifactRepositoryFailure
+  >;
+  readonly moveArtifact: (
+    command: MoveArtifact,
+  ) => Effect.Effect<
+    ArtifactRecord,
+    | ArtifactMoveRefused
+    | ArtifactMutationConflict
+    | ArtifactNotFound
+    | IdempotencyConflict
+    | ProjectArchived
+    | ArtifactRepositoryFailure
+  >;
   readonly listArtifactGrants: (
     projectId: string,
     artifactId: string,
@@ -304,6 +350,7 @@ export interface ArtifactManagementDependencies {
 export type ArtifactManagementFailure =
   | ArtifactNotFound
   | VersionNotFound
+  | ArtifactMoveRefused
   | ArtifactMutationConflict
   | IdempotencyConflict
   | InvalidIdempotencyKey
@@ -316,6 +363,12 @@ export type ArtifactManagementFailure =
   | ProjectManagementFailure;
 
 interface ArtifactManagementOperations {
+  readonly setArchived: (
+    command: SetArtifactArchivedCommand,
+  ) => Effect.Effect<ArtifactRecord, ArtifactManagementFailure>;
+  readonly moveArtifacts: (
+    command: MoveArtifactsCommand,
+  ) => Effect.Effect<readonly ArtifactMoveResult[], ArtifactManagementFailure>;
   readonly changeReviewMode: (
     command: ChangeArtifactReviewModeCommand,
   ) => Effect.Effect<ArtifactState, ArtifactManagementFailure>;
@@ -514,6 +567,7 @@ function makeArtifactManagementService(
       const search = normalizeArtifactSearch(command.search);
       const project = yield* selectProject.toRead(command.principal, command.projectId);
       return yield* dependencies.repository.listArtifacts({
+        archived: command.archived ?? "exclude",
         comments,
         cursor: command.cursor,
         limit,
@@ -560,6 +614,7 @@ function makeArtifactManagementService(
       const {items} = ids.length === 0
         ? {items: []}
         : yield* dependencies.repository.listArtifacts({
+          archived: "include",
           comments: "all",
           cursor: null,
           ids,
@@ -842,6 +897,75 @@ function makeArtifactManagementService(
     },
   );
 
+  const setArchived = Effect.fn("ArtifactManagementService.setArchived")(
+    function*(command: SetArtifactArchivedCommand) {
+      const project = yield* selectProject.ofArtifact(command);
+      const artifact = yield* visibility.requireArtifact(
+        command.principal,
+        project.id,
+        command.artifactId,
+      );
+      yield* authorization.requireArtifactManagement(command.principal, artifact);
+      yield* requireArtifactChangeable(command.principal, artifact);
+      const idempotencyKey = yield* parseIdempotencyKey(command.idempotencyKey);
+      const createdAt = DateTime.formatIso(yield* dependencies.clock.now);
+      return yield* dependencies.repository.setArtifactArchived({
+        archived: command.archived,
+        artifactId: artifact.id,
+        authorizedByPrincipalId: command.principal.authorizedByPrincipalId,
+        createdAt,
+        idempotencyKey,
+        principalId: command.principal.id,
+        projectId: project.id,
+      });
+    },
+  );
+
+  const moveArtifact = Effect.fn("ArtifactManagementService.moveArtifact")(
+    function*(
+      command: ReadArtifactCommand & {readonly idempotencyKey: string},
+      target: ProjectRecord,
+    ) {
+      const project = yield* selectProject.ofArtifact(command);
+      const artifact = yield* visibility.requireArtifact(
+        command.principal,
+        project.id,
+        command.artifactId,
+      );
+      yield* authorization.requireArtifactManagement(command.principal, artifact);
+      yield* requireArtifactChangeable(command.principal, artifact);
+      const createdAt = DateTime.formatIso(yield* dependencies.clock.now);
+      return yield* dependencies.repository.moveArtifact({
+        artifactId: artifact.id,
+        authorizedByPrincipalId: command.principal.authorizedByPrincipalId,
+        createdAt,
+        // One request may move several artifacts; each records its own action.
+        idempotencyKey: `${command.idempotencyKey}:${artifact.id}`,
+        principalId: command.principal.id,
+        projectId: project.id,
+        targetProjectId: target.id,
+      });
+    },
+  );
+
+  const moveArtifacts = Effect.fn("ArtifactManagementService.moveArtifacts")(
+    function*(command: MoveArtifactsCommand) {
+      const idempotencyKey = yield* parseIdempotencyKey(command.idempotencyKey);
+      const target = yield* projects.resolveActiveProject({
+        principal: command.principal,
+        projectId: command.targetProjectId,
+      });
+      return yield* Effect.forEach(command.artifactIds, (artifactId) =>
+        moveArtifact(
+          {artifactId, idempotencyKey, principal: command.principal, projectId: null},
+          target,
+        ).pipe(Effect.match({
+          onFailure: (failure): ArtifactMoveResult => ({artifactId, failure, status: "refused"}),
+          onSuccess: (artifact): ArtifactMoveResult => ({artifact, artifactId, status: "moved"}),
+        })));
+    },
+  );
+
   const listSharedMembers = Effect.fn(
     "ArtifactManagementService.listSharedMembers",
   )(function*(command: ReadArtifactCommand) {
@@ -929,6 +1053,8 @@ function makeArtifactManagementService(
     searchCatalog: searchCatalogPage,
     listSharedMembers,
     listVersions,
+    moveArtifacts,
+    setArchived,
     // Require a public link at write time. Keep that policy separate from the
     // caller’s input so a retry still matches its recorded digest after an upgrade.
     makePublicLinkPrivate: (command) => changeAccess(

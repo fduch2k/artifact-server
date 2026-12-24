@@ -76,6 +76,12 @@ export function accessSettingLabel(
 /** Converts one action kind into compact action-history text. */
 export function actionLabel(value: ArtifactAction["action"]): string {
   switch (value) {
+    case "archive":
+      return "Archived artifact";
+    case "unarchive":
+      return "Brought back from the archive";
+    case "move":
+      return "Moved to this project";
     case "capture":
       return "Captured linked file";
     case "link":

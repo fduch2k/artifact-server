@@ -4,6 +4,7 @@ import { Schema } from "effect";
 export const errorCodes = {
   agentNotFound: "AGENT_NOT_FOUND",
   artifactNotFound: "ARTIFACT_NOT_FOUND",
+  artifactMoveRefused: "ARTIFACT_MOVE_REFUSED",
   artifactMutationConflict: "ARTIFACT_MUTATION_CONFLICT",
   authorizationDenied: "AUTHORIZATION_DENIED",
   authenticationRequired: "AUTHENTICATION_REQUIRED",
@@ -60,6 +61,12 @@ export class ArtifactNotFound extends Schema.TaggedError<ArtifactNotFound>()(
 /** The artifact changed after a management client read its current state. */
 export class ArtifactMutationConflict extends Schema.TaggedError<ArtifactMutationConflict>()(
   "ArtifactMutationConflict",
+  messageField,
+) {}
+
+/** The artifact cannot move to another project in its present state. */
+export class ArtifactMoveRefused extends Schema.TaggedError<ArtifactMoveRefused>()(
+  "ArtifactMoveRefused",
   messageField,
 ) {}
 
@@ -413,6 +420,8 @@ export class ArtifactRepositoryFailure extends Schema.TaggedError<ArtifactReposi
       "listAgentDispatches",
       "listArtifactActions",
       "listArtifactGrants",
+      "moveArtifact",
+      "setArtifactArchived",
       "listArtifacts",
       "listCatalogEntries",
       "listCommentReplies",
@@ -503,6 +512,7 @@ const artifactServerFailureSchema = Schema.Union([
   AgentDispatchNotFound,
   AgentNotFound,
   ArtifactNotFound,
+  ArtifactMoveRefused,
   ArtifactMutationConflict,
   AuthenticationRequired,
   CommentNotFound,

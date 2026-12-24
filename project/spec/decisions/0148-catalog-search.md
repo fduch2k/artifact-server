@@ -28,7 +28,8 @@ adding a tag made the list longer.
 - **A typed word that matches tags.** Those tags come first and are counted
   without that word, because choosing the tag replaces it. `replaces` says which
   words a tag takes the place of.
-- **Properties.** `has=mine`, `has=public`, and `has=commented` are derived by
+- **Properties.** `has=mine`, `has=public`, `has=commented`, and later `has=archived`
+  ([0152](0152-artifact-archive.md)) are derived by
   the server. Nobody assigns them, and access never depends on a tag.
 - **Order.** `updated` orders by the newest saved version and is the default;
   `newest` and `comments` stay available.

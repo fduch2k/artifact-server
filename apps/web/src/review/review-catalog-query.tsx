@@ -8,6 +8,7 @@ import type {ArtifactCatalog} from "./use-artifact-catalog.ts";
 
 /** What a derived property says when it is read aloud. */
 const propertyLabels = {
+  archived: "from the archive",
   commented: "with comments",
   mine: "owned by you",
   public: "with a public link",
@@ -91,11 +92,12 @@ export function CatalogQueryField({catalog}: {readonly catalog: ArtifactCatalog}
 function CatalogChoices({catalog}: {readonly catalog: ArtifactCatalog}) {
   const {answer, criteria, searchInput} = catalog;
   if (answer === null) return null;
-  // A property every result already has would narrow nothing.
+  // A property every result already has would narrow nothing. Archived
+  // artifacts are not among the results, so any at all are worth offering.
   const properties = catalogProperties.filter((property) =>
     !criteria.properties.includes(property)
       && answer.propertyCounts[property] > 0
-      && answer.propertyCounts[property] < answer.total);
+      && (property === "archived" || answer.propertyCounts[property] < answer.total));
   if (answer.tagChoices.length === 0 && properties.length === 0) return null;
   const returnToField = (): void => searchInput.current?.focus();
   return (

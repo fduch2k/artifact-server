@@ -363,7 +363,13 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
       await database.run(Effect.gen(function*() {
         const sql = yield* SqlClient;
         yield* sql.withTransaction(Effect.gen(function*() {
-          // Migrations 15 (grants) and 14 (owners) follow review mode, so roll them back first.
+          // Migrations 16 (archive and move), 15 (grants), and 14 (owners)
+          // follow review mode, so roll them back first.
+          yield* sql.unsafe("ALTER TABLE artifacts DROP COLUMN archived_at");
+          yield* sql.unsafe(`ALTER TABLE staged_uploads
+            ADD CONSTRAINT staged_uploads_project_version_fk
+            FOREIGN KEY (installation_id, project_id, committed_version_id)
+            REFERENCES versions(installation_id, project_id, id)`);
           yield* sql.unsafe("DROP TABLE artifact_grants");
           yield* sql.unsafe("DROP INDEX artifacts_project_owner_active_created");
           yield* sql.unsafe("ALTER TABLE artifacts DROP COLUMN owner_principal_id, DROP COLUMN restricted");
@@ -633,6 +639,7 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
           "ALTER TABLE artifacts DROP COLUMN owner_principal_id",
           "ALTER TABLE staged_uploads DROP COLUMN grant_digest",
           "ALTER TABLE artifacts DROP COLUMN search_name",
+          "ALTER TABLE artifacts DROP COLUMN archived_at",
           "ALTER TABLE artifacts DROP COLUMN review_mode",
           "ALTER TABLE artifacts DROP COLUMN project_id CASCADE",
           "ALTER TABLE login_attempts DROP COLUMN nonce",
@@ -2694,6 +2701,93 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
       await database.close();
       await server.stop();
     }
+  });
+
+  test("external-storage foundation: Postgres archives an artifact and moves it with its versions, comments, and access", async () => {
+    expect.hasAssertions();
+    const identity = {
+      apiToken: managedTestKey("postgres-move"),
+      installationId: `postgres-move-${randomUUID()}`,
+    };
+    const server = await startInProcessExternalStorageServer(environment, identity);
+    const send = (method: string, pathname: string, body: object, key = randomUUID()) =>
+      fetch(`${server.baseUrl}${pathname}`, {
+        body: JSON.stringify(body),
+        headers: mutationHeaders(identity.apiToken, key),
+        method,
+      });
+    const read = (pathname: string) =>
+      authenticatedFetch(server.baseUrl, identity.apiToken, pathname);
+    const place = z.object({artifact: z.object({
+      archivedAt: z.string().nullable(),
+      projectId: z.string(),
+    })});
+    const team = z.object({project: z.object({id: z.string()})}).parse(
+      await (await send("POST", "/api/v1/projects", {name: "Team"})).json(),
+    ).project.id;
+    const sameKey = `move-same-key-${randomUUID()}`;
+    const publish = (name: string, projectId: string) =>
+      publishNew(server.baseUrl, identity.apiToken, {
+        content: `<p>${name}</p>`, idempotencyKey: sameKey, name, projectId,
+      });
+    const here = (await publish("Here", defaultProjectId)).body;
+    const there = (await publish("There", team)).body;
+    const artifactPath = `/api/v1/artifacts/${here.artifact.id}`;
+    const thread = z.object({thread: z.object({id: z.string()})}).parse(await (await send(
+      "POST", `${artifactPath}/versions/${here.version.id}/comments`, {body: "Stays with it."},
+    )).json()).thread.id;
+    expect((await send("POST", `${artifactPath}/comments/${thread}/replies`, {body: "Agreed."})).status)
+      .toBe(201);
+
+    expect(place.parse(await (await send("PATCH", `${artifactPath}/archived`, {archived: true})).json())
+      .artifact.archivedAt).not.toBeNull();
+    const listing = async (query: string) => z.object({
+      artifacts: z.array(z.object({artifact: z.object({name: z.string()})})),
+    }).parse(await (await read(`/api/v1/${query}`)).json()).artifacts.map(({artifact}) => artifact.name);
+    expect(await listing("artifacts")).toEqual([]);
+    expect(await listing("artifacts?archived=include")).toEqual(["Here"]);
+    expect(await listing("catalog?has=archived")).toEqual(["Here"]);
+    expect((await send("PATCH", `${artifactPath}/archived`, {archived: false})).status).toBe(200);
+
+    const moved = await send(
+      "POST", "/api/v1/artifacts/move", {artifactIds: [here.artifact.id], projectId: team},
+    );
+    expect(await moved.json()).toEqual({
+      results: [{artifactId: here.artifact.id, projectId: team, status: "moved"}],
+    });
+    expect(place.parse(await (await read(artifactPath)).json()).artifact).toEqual({
+      archivedAt: null, projectId: team,
+    });
+    const comment = await (await read(`${artifactPath}/comments/${thread}`)).text();
+    expect(comment).toContain("Stays with it.");
+    expect(comment).toContain("Agreed.");
+    // The key the target project had used still answers with its own artifact.
+    expect((await publish("There", team)).body.artifact.id).toBe(there.artifact.id);
+
+    // An upload made in the default project becomes a version of the moved
+    // artifact, and that version moves on with it.
+    const upload = await stageExternalStorageFile(server.baseUrl, identity.apiToken, "<p>Next</p>");
+    const next = await fetch(upload.commitUrl, {
+      body: JSON.stringify({target: {
+        artifactId: here.artifact.id,
+        expectedCurrentVersionId: here.version.id,
+        kind: "new_version",
+      }}),
+      headers: mutationHeaders(identity.apiToken, `move-next-version-${randomUUID()}`),
+      method: "POST",
+    });
+    expect(await next.text()).toContain(team);
+    expect(next.status).toBe(201);
+    const back = await send(
+      "POST", "/api/v1/artifacts/move", {artifactIds: [here.artifact.id], projectId: defaultProjectId},
+    );
+    expect(await back.json()).toMatchObject({results: [{status: "moved"}]});
+    const versions = z.object({versions: z.array(z.object({
+      version: z.object({number: z.number(), projectId: z.string()}),
+    }))}).parse(await (await read(`${artifactPath}/versions`)).json()).versions;
+    expect(versions.map(({version}) => [version.number, version.projectId]).toSorted())
+      .toEqual([[1, defaultProjectId], [2, defaultProjectId]]);
+    await server.stop();
   });
 
   test("external-storage foundation: Postgres serves the dispatch mailbox, lease reclaim, and consumptive comment listings", async () => {

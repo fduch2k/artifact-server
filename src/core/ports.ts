@@ -243,6 +243,29 @@ export interface GrantArtifactAccess {
   readonly projectId: string;
 }
 
+/** Values used to archive one artifact or bring it back. */
+export interface SetArtifactArchived {
+  readonly archived: boolean;
+  readonly artifactId: string;
+  readonly authorizedByPrincipalId: string | null;
+  readonly createdAt: string;
+  readonly idempotencyKey: string;
+  readonly principalId: string;
+  readonly projectId: string;
+}
+
+/** Values used to move one artifact, with everything recorded under it, to another project. */
+export interface MoveArtifact {
+  readonly artifactId: string;
+  readonly authorizedByPrincipalId: string | null;
+  readonly createdAt: string;
+  readonly idempotencyKey: string;
+  readonly principalId: string;
+  readonly projectId: string;
+  /** An active project of the same installation. */
+  readonly targetProjectId: string;
+}
+
 /** Values used to stop sharing one restricted artifact with one member. */
 export interface RevokeArtifactAccess {
   readonly artifactId: string;
@@ -263,6 +286,8 @@ export interface ArtifactGrantChange {
 
 /** Values used to read one bounded page of active artifacts. */
 export interface ListArtifacts {
+  /** Whether archived artifacts are listed beside the others. */
+  readonly archived?: "exclude" | "include";
   readonly comments: "all" | "with" | "without";
   readonly cursor: PageCursor | null;
   /** Only these artifacts, when supplied. */
@@ -748,6 +773,14 @@ export interface ArtifactRepository {
   grantArtifactAccess(command: GrantArtifactAccess): Promise<ArtifactGrantChange>;
   /** Stop sharing with one member and end that member's open content access. */
   revokeArtifactAccess(command: RevokeArtifactAccess): Promise<ArtifactGrantChange>;
+  /** Setting the state it already has changes and records nothing. */
+  setArtifactArchived(command: SetArtifactArchived): Promise<ArtifactRecord>;
+  /**
+   * Move the artifact with its versions, comments, grants, history, and saved
+   * results in one transaction, or change nothing. An artifact that an agent is
+   * working on, or that Git history covers, is refused.
+   */
+  moveArtifact(command: MoveArtifact): Promise<ArtifactRecord>;
   /** The members a live artifact is shared with, oldest grant first. */
   listArtifactGrants(
     projectId: string,

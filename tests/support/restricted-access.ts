@@ -22,6 +22,7 @@ export const allCapabilities = [
 
 export const artifactSchema = z.object({
   accessSetting: z.enum(["account_required", "public_link", "restricted"]),
+  archivedAt: z.string().nullable(),
   currentVersionId: z.string(),
   id: z.string(),
   name: z.string(),
@@ -263,9 +264,11 @@ const mcpResponseSchema = z.object({
 /** Arguments of one MCP tool call: JSON, one object level deep in lists. */
 export type McpToolArguments = Readonly<Record<
   string,
+  | boolean
   | number
   | string
   | null
+  | readonly string[]
   | Readonly<Record<string, string>>
   | readonly Readonly<Record<string, number | string>>[]
 >>;

@@ -3107,6 +3107,14 @@ select:focus-visible {
   width: 100%;
 }
 
+.as-move-refused {
+  display: grid;
+  font-size: 0.9375rem;
+  gap: 0.5rem;
+  margin: 0.65rem 0 0;
+  padding-left: 1.1rem;
+}
+
 .as-confirm-dialog p.as-confirm-dialog__error {
   color: var(--as-love);
 }

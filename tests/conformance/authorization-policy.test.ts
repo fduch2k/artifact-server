@@ -255,6 +255,7 @@ function artifactFixture(): ArtifactRecord {
     accessSetting: "account_required",
     createdAt: "2026-08-13T00:00:00.000Z",
     currentVersionId: "version-1",
+    archivedAt: null,
     deletedAt: null,
     grantedPrincipalIds: [],
     id: "artifact-1",

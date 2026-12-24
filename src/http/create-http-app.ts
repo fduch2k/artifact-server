@@ -165,7 +165,11 @@ import {
   versionBrowserUrl,
   versionFileBrowserUrl,
 } from "./artifact-http-links.js";
-import {artifactServerFailureResponse} from "./artifact-http-failure.js";
+import {
+  artifactMoveResponse,
+  artifactServerFailureResponse,
+  maximumMovedArtifacts,
+} from "./artifact-http-failure.js";
 import {attachmentContentDisposition} from "./content-disposition.js";
 import {observeHttpRequest} from "../observability/application-observability.js";
 import {
@@ -276,6 +280,11 @@ const changeTagsSchema = z.object({
   expectedCurrentVersionId: z.string().min(1).max(200),
   tags: artifactTagsSchema,
 });
+const setArchivedSchema = z.object({archived: z.boolean()}).strict();
+const moveArtifactsSchema = z.object({
+  artifactIds: z.array(z.string().min(1).max(200)).min(1).max(maximumMovedArtifacts),
+  projectId: z.string().min(1).max(200),
+}).strict();
 const changeReviewModeSchema = z.object({
   expectedCurrentVersionId: z.string().min(1).max(200),
   reviewMode: z.enum(["annotate", "interact"]),
@@ -407,6 +416,7 @@ const pageQuerySchema = z.object({
   search: z.string().max(200).optional(),
 });
 const artifactPageQuerySchema = pageQuerySchema.extend({
+  archived: z.enum(["exclude", "include"]).default("exclude"),
   comments: z.enum(["all", "with", "without"]).default("all"),
   sort: z.enum(["comments", "newest"]).default("newest"),
   tags: z.array(z.string().max(200)).max(20).default([]),
@@ -1845,6 +1855,7 @@ export function createHttpApp(
       Effect.gen(function*() {
         const management = yield* ArtifactManagementService;
         const page = yield* management.listArtifacts({
+          archived: query.archived,
           comments: query.comments,
           cursor: decodePageCursor(query.cursor),
           limit: query.limit,
@@ -2423,6 +2434,45 @@ export function createHttpApp(
       });
     },
   );
+
+  app.patch(
+    "/api/v1/artifacts/:artifactId/archived",
+    boundedJsonBody,
+    async (context) => {
+      const {archived} = setArchivedSchema.parse(await context.req.json());
+      const artifact = await runHttpApplicationEffect(
+        context,
+        dependencies,
+        ArtifactManagementService.use((management) =>
+          management.setArchived({
+            archived,
+            artifactId: context.req.param("artifactId"),
+            idempotencyKey: requiredIdempotencyKey(context.req.header("idempotency-key")),
+            principal: context.get("principal"),
+            projectId: requestedProjectId(context),
+          })
+        ),
+      );
+      return context.json({artifact});
+    },
+  );
+
+  app.post("/api/v1/artifacts/move", boundedJsonBody, async (context) => {
+    const body = moveArtifactsSchema.parse(await context.req.json());
+    const results = await runHttpApplicationEffect(
+      context,
+      dependencies,
+      ArtifactManagementService.use((management) =>
+        management.moveArtifacts({
+          artifactIds: [...new Set(body.artifactIds)],
+          idempotencyKey: requiredIdempotencyKey(context.req.header("idempotency-key")),
+          principal: context.get("principal"),
+          targetProjectId: body.projectId,
+        })
+      ),
+    );
+    return context.json({results: artifactMoveResponse(results)});
+  });
 
   app.get("/api/v1/artifacts/:artifactId/grants", async (context) => {
     const grants = await runHttpApplicationEffect(

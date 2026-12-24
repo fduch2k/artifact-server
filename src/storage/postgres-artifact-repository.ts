@@ -1,4 +1,11 @@
 import {Effect} from "effect";
+import {
+  activeDispatchStatesSql,
+  artifactKeyedTables,
+  artifactProjectTables,
+  coveredByGitHistory,
+  heldByAgent,
+} from "./artifact-move.js";
 import {SqlClient} from "effect/unstable/sql/SqlClient";
 import {z} from "zod";
 
@@ -111,7 +118,9 @@ import type {
   RegisterAgent,
   RenameProject,
   RestoreArtifactVersion,
+  MoveArtifact,
   RevokeArtifactAccess,
+  SetArtifactArchived,
   SetProjectArchive,
   StagedUploadGrantRecord,
   StagedUploadRepository,
@@ -179,6 +188,7 @@ const uploadStatusSchema = z.enum([
   uploadStatuses.open,
 ]);
 const artifactActionKindSchema = z.enum([
+  artifactActionKinds.archive,
   artifactActionKinds.changeAccess,
   artifactActionKinds.changeReviewMode,
   artifactActionKinds.changeTags,
@@ -189,8 +199,10 @@ const artifactActionKindSchema = z.enum([
   artifactActionKinds.commentResolve,
   artifactActionKinds.commentUpdate,
   artifactActionKinds.delete,
+  artifactActionKinds.move,
   artifactActionKinds.publish,
   artifactActionKinds.restore,
+  artifactActionKinds.unarchive,
 ]);
 const nonnegativeIntegerSchema = z.coerce.number().int().nonnegative();
 const positiveIntegerSchema = z.coerce.number().int().positive();
@@ -246,6 +258,7 @@ const gitHistoryMappingRowSchema = z.object({
   versionId: z.string(),
 });
 const artifactRowSchema = z.object({
+  archivedAt: z.string().nullable(),
   reviewMode: reviewModeSchema,
   accessSetting: accessSettingSchema,
   createdAt: z.string(),
@@ -257,6 +270,7 @@ const artifactRowSchema = z.object({
   projectId: z.string(),
 });
 const catalogEntryRowSchema = z.object({
+  archivedAt: z.string().nullable(),
   accessSetting: z.enum(["account_required", "public_link", "restricted"]),
   commentCount: z.coerce.number().int().nonnegative(),
   createdAt: z.string(),
@@ -265,7 +279,11 @@ const catalogEntryRowSchema = z.object({
   ownerPrincipalId: z.string().nullable(),
   tagsJson: z.string().transform((tags) => z.array(z.string()).parse(JSON.parse(tags))),
   updatedAt: z.string(),
-}).transform(({tagsJson, ...entry}) => ({...entry, tags: tagsJson}));
+}).transform(({archivedAt, tagsJson, ...entry}) => ({
+  ...entry,
+  archived: archivedAt !== null,
+  tags: tagsJson,
+}));
 const artifactListRowSchema = artifactRowSchema.extend({
   commentCount: z.coerce.number().int().nonnegative(),
   updatedAt: z.string(),
@@ -300,6 +318,7 @@ const publishedRowSchema = z.object({
   accessSetting: accessSettingSchema,
   ownerPrincipalId: z.string().nullable(),
   artifactCreatedAt: z.string(),
+  artifactArchivedAt: z.string().nullable(),
   artifactDeletedAt: z.string().nullable(),
   artifactId: z.string(),
   artifactName: z.string(),
@@ -1758,6 +1777,126 @@ export class PostgresArtifactRepository implements
     }));
   }
 
+  async setArtifactArchived(command: SetArtifactArchived): Promise<ArtifactRecord> {
+    const installationId = this.#installationId;
+    return this.#database.run(Effect.gen({self: this}, function*() {
+      const sql = yield* SqlClient;
+      return yield* sql.withTransaction(Effect.gen({self: this}, function*() {
+        const artifact = yield* this.#readArtifact(command.projectId, command.artifactId, true);
+        if ((artifact.archivedAt !== null) === command.archived) return artifact;
+        yield* this.#assertActionKeyUnused(command.projectId, command.idempotencyKey);
+        const archivedAt = command.archived ? command.createdAt : null;
+        yield* sql`UPDATE artifacts SET archived_at = ${archivedAt}
+          WHERE installation_id = ${installationId} AND id = ${artifact.id}`;
+        yield* this.#insertAction(
+          command,
+          command.archived ? artifactActionKinds.archive : artifactActionKinds.unarchive,
+          artifact.currentVersionId,
+        );
+        return {...artifact, archivedAt};
+      }));
+    }));
+  }
+
+  async moveArtifact(command: MoveArtifact): Promise<ArtifactRecord> {
+    const installationId = this.#installationId;
+    return this.#database.run(Effect.gen({self: this}, function*() {
+      const sql = yield* SqlClient;
+      return yield* sql.withTransaction(Effect.gen({self: this}, function*() {
+        const target = command.targetProjectId;
+        const artifact = yield* this.#readArtifact(command.projectId, command.artifactId, true);
+        if (artifact.projectId === target) return artifact;
+        yield* this.#assertProjectActive(target);
+        yield* this.#assertActionKeyUnused(command.projectId, command.idempotencyKey);
+        yield* this.#assertArtifactMovable(artifact, target);
+        // Every row changes projects before any of them is checked, at commit.
+        yield* sql.unsafe("SET CONSTRAINTS ALL DEFERRED");
+        const moved = [target, installationId, artifact.id];
+        // A key both projects have used keeps its old meaning in the target;
+        // the moved row takes a key no request can send again.
+        for (const table of artifactKeyedTables) {
+          yield* sql.unsafe(
+            `UPDATE ${table} SET idempotency_key = idempotency_key || ':' || artifact_id
+             WHERE installation_id = $2 AND artifact_id = $3 AND EXISTS (
+               SELECT 1 FROM ${table} used
+               WHERE used.installation_id = $2 AND used.project_id = $1
+                 AND used.idempotency_key = ${table}.idempotency_key
+             )`,
+            moved,
+          );
+        }
+        yield* sql.unsafe(
+          `UPDATE comment_replies SET idempotency_key = idempotency_key || ':' || id
+           WHERE installation_id = $2 AND thread_id IN (
+             SELECT id FROM comment_threads WHERE installation_id = $2 AND artifact_id = $3
+           ) AND EXISTS (
+             SELECT 1 FROM comment_replies used
+             WHERE used.installation_id = $2 AND used.project_id = $1
+               AND used.idempotency_key = comment_replies.idempotency_key
+           )`,
+          moved,
+        );
+        yield* sql.unsafe(
+          "UPDATE artifacts SET project_id = $1 WHERE installation_id = $2 AND id = $3",
+          moved,
+        );
+        for (const table of artifactProjectTables) {
+          yield* sql.unsafe(
+            `UPDATE ${table} SET project_id = $1 WHERE installation_id = $2 AND artifact_id = $3`,
+            moved,
+          );
+        }
+        yield* sql.unsafe(
+          `UPDATE comment_replies SET project_id = $1
+           WHERE installation_id = $2 AND thread_id IN (
+             SELECT id FROM comment_threads WHERE installation_id = $2 AND artifact_id = $3
+           )`,
+          moved,
+        );
+        yield* this.#insertAction(
+          {...command, projectId: target},
+          artifactActionKinds.move,
+          artifact.currentVersionId,
+        );
+        return yield* this.#readArtifact(target, artifact.id, false);
+      }));
+    }));
+  }
+
+  #assertArtifactMovable(
+    artifact: ArtifactRecord,
+    targetProjectId: string,
+  ): Effect.Effect<void, unknown, SqlClient> {
+    const installationId = this.#installationId;
+    return Effect.gen(function*() {
+      const sql = yield* SqlClient;
+      const held = yield* sql.unsafe(
+        `SELECT 1 AS present FROM comment_threads thread
+         JOIN agent_dispatches dispatch
+           ON dispatch.installation_id = thread.installation_id
+           AND dispatch.id = thread.dispatch_id
+         WHERE thread.installation_id = $1 AND thread.artifact_id = $2
+           AND dispatch.state IN ${activeDispatchStatesSql}
+         LIMIT 1`,
+        [installationId, artifact.id],
+      );
+      if (held.length > 0) return yield* Effect.fail(heldByAgent());
+      const mirrored = yield* sql.unsafe(
+        `SELECT 1 AS present FROM git_history_project_settings
+         WHERE installation_id = $1 AND enabled AND project_id IN ($3, $4)
+         UNION ALL
+         SELECT 1 FROM git_history_repositories
+         WHERE installation_id = $1 AND artifact_id = $2 AND status <> 'deleted'
+         UNION ALL
+         SELECT 1 FROM git_history_jobs
+         WHERE installation_id = $1 AND artifact_id = $2 AND state <> 'done'
+         LIMIT 1`,
+        [installationId, artifact.id, artifact.projectId, targetProjectId],
+      );
+      if (mirrored.length > 0) yield* Effect.fail(coveredByGitHistory());
+    });
+  }
+
   async revokeArtifactAccess(command: RevokeArtifactAccess): Promise<ArtifactGrantChange> {
     const installationId = this.#installationId;
     return this.#database.run(Effect.gen({self: this}, function*() {
@@ -1929,6 +2068,7 @@ export class PostgresArtifactRepository implements
       const sql = yield* SqlClient;
       const rows = yield* sql.unsafe<object>(
         `SELECT id, search_name AS "normalizedName",
+          archived_at AS "archivedAt",
           ${accessSettingSql("", "postgres")} AS "accessSetting",
           owner_principal_id AS "ownerPrincipalId",
           created_at AS "createdAt",
@@ -2029,6 +2169,7 @@ export class PostgresArtifactRepository implements
             owner_principal_id AS "ownerPrincipalId",
             current_version_id AS "currentVersionId",
             created_at AS "createdAt", deleted_at AS "deletedAt",
+            archived_at AS "archivedAt",
             (
               SELECT COUNT(*)::int FROM comment_threads
               WHERE comment_threads.installation_id = artifacts.installation_id
@@ -2050,6 +2191,7 @@ export class PostgresArtifactRepository implements
           FROM artifacts
           WHERE installation_id = $1 AND project_id = $2
             AND deleted_at IS NULL
+            ${command.archived === "include" ? "" : "AND archived_at IS NULL"}
             AND (NOT restricted OR ${restrictedAllPlaceholder}::int = 1
               OR owner_principal_id = ${restrictedOwnerPlaceholder}::text
               OR EXISTS (
@@ -2104,6 +2246,7 @@ export class PostgresArtifactRepository implements
           artifact.owner_principal_id AS "ownerPrincipalId",
           artifact.current_version_id AS "currentVersionId",
           artifact.created_at AS "artifactCreatedAt",
+          artifact.archived_at AS "artifactArchivedAt",
           artifact.deleted_at AS "artifactDeletedAt",
           project.installation_id AS "installationId",
           project.name AS "projectName",
@@ -2146,6 +2289,7 @@ export class PostgresArtifactRepository implements
         reviewMode: row.reviewMode,
         createdAt: row.artifactCreatedAt,
         currentVersionId: row.currentVersionId,
+        archivedAt: row.artifactArchivedAt,
         deletedAt: row.artifactDeletedAt,
         id: row.artifactId,
         name: row.artifactName,
@@ -3886,7 +4030,8 @@ export class PostgresArtifactRepository implements
           ${accessSettingSql("", "postgres")} AS "accessSetting",
           owner_principal_id AS "ownerPrincipalId",
           current_version_id AS "currentVersionId",
-          created_at AS "createdAt", deleted_at AS "deletedAt"
+          created_at AS "createdAt", deleted_at AS "deletedAt",
+          archived_at AS "archivedAt"
          FROM artifacts
          WHERE installation_id = $1 AND ($2::text IS NULL OR project_id = $2) AND id = $3
            ${includeDeleted ? "" : "AND deleted_at IS NULL"}
@@ -4120,6 +4265,7 @@ export class PostgresArtifactRepository implements
           a.owner_principal_id AS "ownerPrincipalId",
           a.current_version_id AS "currentVersionId",
           a.created_at AS "artifactCreatedAt", a.deleted_at AS "artifactDeletedAt",
+          a.archived_at AS "artifactArchivedAt",
           v.id AS "versionId", v.number AS "versionNumber",
           v.manifest_digest AS "manifestDigest", v.entry_path AS "entryPath",
           v.routing_mode AS "routingMode", v.content_token AS "contentToken",
@@ -4140,6 +4286,7 @@ export class PostgresArtifactRepository implements
           reviewMode: parsed.reviewMode,
           createdAt: parsed.artifactCreatedAt,
           currentVersionId: parsed.currentVersionId,
+          archivedAt: parsed.artifactArchivedAt,
           deletedAt: parsed.artifactDeletedAt,
           id: parsed.artifactId,
           name: parsed.artifactName,

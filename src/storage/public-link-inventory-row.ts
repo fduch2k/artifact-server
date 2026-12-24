@@ -16,6 +16,7 @@ export const publicLinkInventoryRowSchema = z.object({
     accessSettings.publicLink,
   ]),
   artifactCreatedAt: z.string(),
+  artifactArchivedAt: z.string().nullable(),
   artifactDeletedAt: z.string().nullable(),
   artifactId: z.string(),
   artifactName: z.string(),

@@ -724,6 +724,44 @@ const addArtifactGrants = Effect.gen(function*() {
   for (const statement of statements) yield* sql.unsafe(statement);
 });
 
+/** Archive one artifact, and let it change projects with its records. */
+const addArtifactArchiveAndMove = Effect.gen(function*() {
+  const sql = yield* SqlClient;
+  // Upgrading from an old revision runs in one transaction, where the owner
+  // backfill leaves foreign-key checks that would block changing the table.
+  yield* sql.unsafe("SET CONSTRAINTS ALL IMMEDIATE");
+  yield* sql.unsafe("ALTER TABLE artifacts ADD COLUMN archived_at TEXT");
+  yield* sql.unsafe(`ALTER TABLE actions
+    DROP CONSTRAINT actions_action_check,
+    ADD CONSTRAINT actions_action_check CHECK (action IN (
+      'publish', 'restore', 'change_access', 'change_review_mode', 'change_tags', 'delete',
+      'archive', 'unarchive', 'move',
+      'comment_create', 'comment_reply', 'comment_update', 'comment_resolve',
+      'comment_reopen', 'comment_delete'
+    ))`);
+  // An upload keeps the project it was made in, whichever project its version
+  // went to. The key on the installation and version alone stays.
+  yield* sql.unsafe(`ALTER TABLE staged_uploads
+    DROP CONSTRAINT staged_uploads_project_version_fk`);
+  // A move rewrites the project on every row of an artifact, so the keys that
+  // include it may wait for the end of the transaction. They still hold there.
+  const keys = yield* sql.unsafe<{readonly name: string; readonly owner: string}>(`
+    SELECT DISTINCT keys.conname AS name, keys.conrelid::regclass::text AS owner
+    FROM pg_constraint keys
+    JOIN pg_attribute part
+      ON part.attrelid = keys.conrelid AND part.attnum = ANY (keys.conkey)
+    WHERE keys.contype = 'f' AND part.attname = 'project_id' AND NOT keys.condeferrable
+      AND keys.confrelid IN (
+        'artifacts'::regclass, 'versions'::regclass, 'comment_threads'::regclass
+      )
+    ORDER BY owner, name`);
+  for (const {name, owner} of keys) {
+    yield* sql.unsafe(
+      `ALTER TABLE ${owner} ALTER CONSTRAINT "${name}" DEFERRABLE INITIALLY IMMEDIATE`,
+    );
+  }
+});
+
 const migrationLoader = Migrator.fromRecord({
   "0001_initial_shared_schema": initialSchema,
   "0002_project_scoped_artifacts": addProjectScope,
@@ -740,10 +778,11 @@ const migrationLoader = Migrator.fromRecord({
   "0013_artifact_review_mode": addArtifactReviewMode,
   "0014_artifact_owner": addArtifactOwner,
   "0015_artifact_grants": addArtifactGrants,
+  "0016_artifact_archive_and_move": addArtifactArchiveAndMove,
 });
 
 /** Schema revision required by this Artifact Server build. */
-export const requiredPostgresSchemaVersion = 15;
+export const requiredPostgresSchemaVersion = 16;
 
 /** Migration compatibility observed without changing Postgres. */
 export interface PostgresMigrationStatus {
@@ -843,6 +882,9 @@ export const readPostgresMigrationStatus = Effect.gen(function*() {
   }, {
     migration_id: 15,
     name: "artifact_grants",
+  }, {
+    migration_id: 16,
+    name: "artifact_archive_and_move",
   }] as const;
   const observedRequiredHistory = rows.filter(
     (row) => row.migration_id <= requiredPostgresSchemaVersion,
