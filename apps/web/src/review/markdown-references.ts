@@ -50,27 +50,6 @@ export function resolveMarkdownReference(
   return resolveBundled(value, scope)?.href ?? null;
 }
 
-/**
- * Read a followed link back into the version's own file. Null means the link
- * leaves the version; a null `path` means it stays under the version's base
- * but names no file in the manifest.
- */
-export function bundledLinkPath(
-  href: string,
-  baseHref: string,
-  manifestPaths: readonly string[],
-): {readonly path: string | null} | null {
-  try {
-    const target = new URL(href);
-    const base = new URL(baseHref);
-    if (target.origin !== base.origin || !target.pathname.startsWith(base.pathname)) return null;
-    const path = decodeURIComponent(target.pathname.slice(base.pathname.length));
-    return {path: manifestPaths.includes(path) ? path : null};
-  } catch {
-    return {path: null};
-  }
-}
-
 function resolveBundled(value: string, scope: MarkdownReferenceScope): MarkdownLink | null {
   if (value.startsWith("/")) return null;
   try {

@@ -20,9 +20,9 @@ import {
 interface ReviewSession {
   readonly annotateModeActive: boolean;
   readonly annotations: Annotation[];
+  readonly baseHref: string | null;
   readonly entryPath: string;
   readonly html: string;
-  readonly linkRelay: boolean;
   readonly readOnly: boolean;
   readonly supportsAnnotateMode: boolean;
 }
@@ -52,13 +52,22 @@ function toAnnotation(review: ReviewAnnotation): Annotation {
   return annotation;
 }
 
+/** The full address of a link, as the page's own base would resolve it. */
+function resolvedLink(written: string, baseHref: string | null): string | null {
+  try {
+    return baseHref === null ? new URL(written).href : new URL(written, baseHref).href;
+  } catch {
+    return null;
+  }
+}
+
 function sessionFrom(init: ReviewInit): ReviewSession {
   return {
     annotateModeActive: init.annotateModeActive ?? true,
     annotations: init.annotations.map(toAnnotation),
+    baseHref: init.baseHref,
     entryPath: init.entryPath,
     html: withBaseHref(init.html, init.baseHref),
-    linkRelay: init.linkRelay ?? false,
     readOnly: init.readOnly,
     supportsAnnotateMode: init.annotateModeActive !== undefined,
   };
@@ -163,13 +172,16 @@ export function ReviewFrame(): React.ReactNode {
     };
   }, [send]);
 
-  // Only a generated Markdown document has links Review acts on; in any other
-  // document the viewer's report goes nowhere. A longer address reaches us cut
-  // short, so it stays inert rather than opening the wrong page.
-  const handleOpenLink = useCallback((href: string): void => {
-    if (href.length >= viewerLinkLimit || !isOpenableUrl(href)) return;
+  // The viewer reports a link only for a person's click on it, with the address
+  // as written in the page. A longer address reaches us cut short, so it stays
+  // inert rather than opening the wrong page.
+  const baseHref = session?.baseHref ?? null;
+  const handleOpenLink = useCallback((written: string): void => {
+    if (written.length >= viewerLinkLimit) return;
+    const href = resolvedLink(written, baseHref);
+    if (href === null || href.length > viewerLinkLimit || !isOpenableUrl(href)) return;
     send({href, type: "as-review-open-link", v: reviewProtocolVersion});
-  }, [send]);
+  }, [baseHref, send]);
 
   // The viewer paints marks for its initial prop set when the bridge reports
   // ready; every later arrival or removal is reconciled by id so a replaced
@@ -255,7 +267,7 @@ export function ReviewFrame(): React.ReactNode {
             ? () => requestAnnotateMode(!session.annotateModeActive)
             : undefined}
           onSelectAnnotation={handleSelect}
-          onOpenLink={session.linkRelay ? handleOpenLink : undefined}
+          onOpenLink={handleOpenLink}
           onUnanchoredChange={handleUnanchored}
           rawHtml={session.html}
           readOnly={session.readOnly}

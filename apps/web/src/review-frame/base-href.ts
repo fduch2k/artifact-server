@@ -1,4 +1,4 @@
-import { installFragmentLinks } from "./fragment-links.ts";
+import { installPageLinks } from "./page-links.ts";
 
 /**
  * Multi-file artifacts reference their sub-resources relatively. The viewer
@@ -50,9 +50,9 @@ function withResolvedDocumentResources(html: string, baseHref: string): string {
     }
   }
   withCorsIntegrityChecks(parsed, baseHref);
-  const fragmentLinks = parsed.createElement("script");
-  fragmentLinks.textContent = `(${installFragmentLinks.toString()})();`;
-  parsed.body.append(fragmentLinks);
+  const pageLinks = parsed.createElement("script");
+  pageLinks.textContent = `(${installPageLinks.toString()})();`;
+  parsed.body.append(pageLinks);
   const doctype = doctypeTag.exec(html)?.[0] ?? "";
   return `${doctype}${parsed.documentElement.outerHTML}`;
 }

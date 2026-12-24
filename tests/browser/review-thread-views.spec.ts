@@ -169,6 +169,47 @@ test.describe("Review thread views", () => {
     }
   });
 
+  test("CMT-131-B CMT-131-F: a card points at the page only while its thread has a marker, and any other card opens its file", async ({browser}) => {
+    const fixture = await startBrowserFixture(browser);
+    try {
+      const published = await publishFixture(fixture, "cmt-131");
+      const threads = await Promise.all(["sent", "open", "resolved"].map((word) =>
+        createThreadOverApi(fixture, {
+          anchor: anchored("#target", "Review target"),
+          artifactId: published.artifact.id,
+          body: `Thread ${word}`,
+          idempotencyKey: `cmt-131-thread-${word}`,
+          path: "index.html",
+          versionId: published.version.id,
+        })
+      ));
+      const owner = new ApiClient(fixture.server, fixture.installation.apiToken);
+      const agent = await connectMailboxAgent(fixture, "mailbox");
+      const sent = await owner.sendDispatch({
+        agentId: agent.agentId, idempotencyKey: "cmt-131-dispatch-send", projectId: "prj_default",
+        threadIds: [threads[0]?.id ?? ""],
+      });
+      expect(sent.status, await sent.text()).toBe(201);
+      expect((await owner.setThreadState(published, threads[2]?.id ?? "", "resolved")).status).toBe(200);
+
+      const page = await openComments(fixture, published.artifact.id, published.version.id);
+      await filter(page).selectOption("all");
+      await expect(cards(page)).toHaveCount(3);
+      const open = cards(page).filter({hasText: "Thread open"});
+      await expect(open.getByRole("button", {name: "Open file"})).toHaveCount(0);
+      await open.locator(".as-comment-quote").click();
+      await expect(page.frameLocator(".as-artifact-frame").frameLocator("iframe")
+        .locator("button[data-plannotator-marker][data-selected='true']")).toHaveCount(1);
+      await Promise.all(["Thread sent", "Thread resolved"].map(async (body) => {
+        const card = cards(page).filter({hasText: body});
+        await expect(card.locator(".as-comment-quote")).toBeDisabled();
+        await expect(card.getByRole("button", {name: "Open file"})).toBeEnabled();
+      }));
+    } finally {
+      await stopBrowserFixture(fixture);
+    }
+  });
+
   test("CMT-126-B CMT-126-F: an empty Open view points to threads sent to agents instead of calling them resolved", async ({browser}) => {
     const fixture = await startBrowserFixture(browser);
     try {

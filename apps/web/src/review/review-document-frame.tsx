@@ -89,7 +89,6 @@ export async function versionLeaseBase(
  */
 export function ReviewDocumentFrame({
   bindings,
-  linkRelay = false,
   onOpenLink,
   previewDocument,
   stalledActions,
@@ -97,8 +96,7 @@ export function ReviewDocumentFrame({
   title,
 }: {
   readonly bindings: ReviewFrameBindings;
-  readonly linkRelay?: boolean;
-  readonly onOpenLink?: (href: string) => void;
+  readonly onOpenLink: (href: string) => void;
   readonly previewDocument: PreviewDocument | null;
   readonly stalledActions?: PreviewActions;
   readonly suspended?: boolean;
@@ -158,7 +156,7 @@ export function ReviewDocumentFrame({
         return;
       }
       if (message.type === "as-review-open-link") {
-        if (linkRelay && !suspended) onOpenLink?.(message.href);
+        if (!suspended) onOpenLink(message.href);
         return;
       }
       if (readOnly || suspended || entryPath === null || !initialisedRef.current) return;
@@ -182,7 +180,6 @@ export function ReviewDocumentFrame({
   }, [
     annotations,
     entryPath,
-    linkRelay,
     onAnnotateModeChange,
     onOpenLink,
     onSelectAnnotation,
@@ -203,8 +200,7 @@ export function ReviewDocumentFrame({
       entryPath: previewDocument.entryPath,
       html: previewDocument.html,
       isLight,
-      linkRelay,
-      readOnly,
+        readOnly,
       themeTokens: reviewThemeTokens(),
       type: "as-review-init",
       v: reviewProtocolVersion,
@@ -213,7 +209,7 @@ export function ReviewDocumentFrame({
       postToFrame({threadId: selectedThreadId, type: "as-review-focus", v: reviewProtocolVersion});
     }
     setInitialised(true);
-  }, [active, annotations, frameReady, isLight, linkRelay, postToFrame, previewDocument, readOnly, selectedThreadId]);
+  }, [active, annotations, frameReady, isLight, postToFrame, previewDocument, readOnly, selectedThreadId]);
 
   // The clock starts when the frame receives the document, so time spent
   // reading the entry file or waiting for the frame is not charged to it.
@@ -331,11 +327,10 @@ function reviewThemeTokens() {
   const style = getComputedStyle(document.documentElement);
   const value = (name: string): string => style.getPropertyValue(name).trim();
   return {
-    "--accent": value("--as-surface-raised"),
-    "--accent-foreground": value("--as-text"),
-    // The viewer paints its Comment control in this token, which falls back to
-    // --accent. Here --accent is a raised surface, the same color as the
-    // selection toolbar, so the Comment icon would vanish against it.
+    // The viewer paints comment markers, their labels, and pinned outlines on
+    // the page in these two tokens and writes on them in white (CMT-130).
+    "--accent": value("--as-marker"),
+    "--accent-foreground": "#fff",
     "--annotation-comment": value("--as-iris"),
     "--background": value("--as-surface"),
     "--border": value("--as-border"),
@@ -344,7 +339,7 @@ function reviewThemeTokens() {
     "--code-bg": value("--as-canvas"),
     "--destructive": value("--as-love"),
     "--destructive-foreground": value("--as-canvas"),
-    "--focus-highlight": value("--as-iris-soft"),
+    "--focus-highlight": value("--as-marker"),
     "--font-mono": '"Atkinson Hyperlegible Mono", ui-monospace, monospace',
     "--font-sans": '"Atkinson Hyperlegible Next", ui-sans-serif, sans-serif',
     "--foreground": value("--as-text"),

@@ -5,6 +5,7 @@ import {
   type ArtifactVersion,
 } from "@/api/client";
 
+import {followLink} from "./followed-links.ts";
 import {
   PreviewState,
   ReviewDocumentFrame,
@@ -109,6 +110,7 @@ export function ReviewPreview({
         bindings={bindings}
         entry={entry}
         key={identity}
+        onSelectPath={onSelectPath}
         projectId={projectId}
         version={version}
       />
@@ -170,6 +172,7 @@ function HtmlPreview({
   artifactId,
   bindings,
   entry,
+  onSelectPath,
   projectId,
   version,
 }: {
@@ -177,10 +180,12 @@ function HtmlPreview({
   readonly artifactId: string;
   readonly bindings: ReviewFrameBindings;
   readonly entry: PreviewEntry;
+  readonly onSelectPath: (path: string) => void;
   readonly projectId: string;
   readonly version: ArtifactVersion;
 }) {
   const [previewDocument, setPreviewDocument] = useState<PreviewDocument | null>(null);
+  const [versionBase, setVersionBase] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -199,6 +204,7 @@ function HtmlPreview({
           versionLeaseBase(projectId, artifactId, version.version.id),
         ]);
         if (current) {
+          setVersionBase(resolvedBase);
           setPreviewDocument({
             baseHref: documentBaseUrl(resolvedBase, entry.path),
             entryPath: entry.path,
@@ -244,9 +250,18 @@ function HtmlPreview({
       />
     );
   }
+  const openLink = (href: string): void => {
+    if (versionBase === null) return;
+    followLink(href, {
+      entryPath: version.manifest.entryPath,
+      manifestPaths: version.manifest.entries.map(({path}) => path),
+      versionBase,
+    }, onSelectPath);
+  };
   return (
     <ReviewDocumentFrame
       bindings={bindings}
+      onOpenLink={openLink}
       previewDocument={previewDocument}
       stalledActions={actions}
       title={`${version.version.artifactId} version ${version.version.number}`}

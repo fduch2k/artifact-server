@@ -26,6 +26,9 @@
   --as-border-strong: #55555c;
   --as-iris: #b7afff;
   --as-iris-soft: color-mix(in oklab, var(--as-iris) 12%, transparent);
+  /* One color for both themes: a page keeps its own canvas, so a marker must
+     carry white text and still stand out on a white and on a dark page. */
+  --as-marker: #6f5ce6;
   --as-action: #ededf1;
   --as-on-action: #1c1c21;
   --as-love: #ff9497;

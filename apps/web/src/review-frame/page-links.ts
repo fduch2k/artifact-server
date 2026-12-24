@@ -1,3 +1,12 @@
+declare global {
+  interface Window {
+    /** Defined by @plannotator/ui: passes on a link a person is clicking. */
+    readonly "__plannotatorLinkGuard"?: {
+      readonly follow: (kind: "link", message: {readonly href: string}) => boolean;
+    };
+  }
+}
+
 /**
  * Run inside the artifact's srcdoc sandbox. Its injected content-domain base
  * is needed for resources, but it would also resolve fragment-only links
@@ -16,15 +25,30 @@
  * keeps it. The bridge still pins what it would pin: a click with a modifier,
  * the trailing click of a drag that selected text, and a bare `#` in Annotate.
  *
+ * Any other link is handled the same way and for the same reason, so a menu or
+ * a client-side router that cancels the click keeps it. A followed one is
+ * handed to the viewer's link guard, which passes it on to Review only while a
+ * person's click on that very link is being dispatched.
+ *
  * This function is serialized into an inline script and must be self-contained.
  */
-export function installFragmentLinks(): void {
-  /** Clicks taken here, each with the address its link asks for. */
+export function installPageLinks(): void {
+  // The only way out of this frame for a link. The viewer defines it in the
+  // document's first script; without it such links stay where they are.
+  const {"__plannotatorLinkGuard": guard} = window;
+  /** Clicks taken here, each with what its link asks for. */
   const taken = new WeakMap<Event, string>();
 
   const follow = (event: Event): void => {
-    const address = taken.get(event);
-    if (address !== undefined) window.location.href = address;
+    const href = taken.get(event);
+    if (href === undefined) return;
+    if (href.startsWith("#")) {
+      // Same document URL with only the fragment replaced: the browser treats
+      // it as a fragment navigation, so missing or malformed targets stay here.
+      window.location.href = new URL(href, document.URL).href;
+    } else {
+      guard?.follow("link", {href});
+    }
   };
 
   // The window hears every click first. While the event is on its way through
@@ -40,15 +64,16 @@ export function installFragmentLinks(): void {
     if (!(element instanceof Element)) return;
     const link = element.closest("a[href]");
     if (!(link instanceof HTMLAnchorElement) || link.hasAttribute("download")) return;
-    const target = link.getAttribute("target")
-      ?? document.querySelector("base[target]")?.getAttribute("target")
-      ?? "";
-    if (target !== "" && target.toLowerCase() !== "_self") return;
-    const href = link.getAttribute("href")?.trim();
-    if (href?.startsWith("#") !== true) return;
-    // Same document URL with only the fragment replaced: the browser treats it
-    // as a fragment navigation, so missing or malformed targets stay here too.
-    taken.set(event, new URL(href, document.URL).href);
+    const href = link.getAttribute("href")?.trim() ?? "";
+    // A link that goes nowhere is the page's button; the bridge may pin it.
+    if (href === "" || /^javascript:/iu.test(href)) return;
+    if (href.startsWith("#")) {
+      const target = link.getAttribute("target")
+        ?? document.querySelector("base[target]")?.getAttribute("target")
+        ?? "";
+      if (target !== "" && target.toLowerCase() !== "_self") return;
+    }
+    taken.set(event, href);
     Object.defineProperty(event, "defaultPrevented", {configurable: true, value: true});
   }, true);
 
@@ -69,9 +94,11 @@ export function installFragmentLinks(): void {
       event.preventDefault = (): void => {
         canceled = true;
       };
-      setTimeout(() => {
+      // After the handler that stopped the click, but still during the click:
+      // the guard follows nothing later.
+      queueMicrotask(() => {
         if (!canceled) follow(event);
-      }, 0);
+      });
     };
     const stop = event.stopPropagation.bind(event);
     const stopImmediately = event.stopImmediatePropagation.bind(event);

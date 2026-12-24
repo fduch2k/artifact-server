@@ -219,7 +219,7 @@ test("ADM-007-B: the activity list separates same-name service accounts from the
       const details = row.locator("dd");
       await expect(details.first()).toBeVisible();
       const id = await details.first().innerText();
-      await expect(summary).toContainText(`Survey editor · …${id.slice(-8)}`);
+      await expect(summary).toContainText(`Service key · Survey editor · …${id.slice(-8)}`);
       await expect(row.locator("dl")).toContainText(body.version.id);
       await expect(summary.locator("time")).toHaveAttribute("datetime", await details.last().innerText());
       await summary.press("Space");

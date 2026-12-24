@@ -1,7 +1,8 @@
 import {expect, test, type Locator, type Page} from "@playwright/test";
 import {z} from "zod";
 
-import {publishNew, type PublishResponse} from "../support/publishing.js";
+import {publishNew, publishVersion, type PublishResponse} from "../support/publishing.js";
+import {RestrictedAccessClient} from "../support/restricted-access.js";
 import type {RunningTestServer, TestInstallation} from "../support/runtime-harness.js";
 import {
   localLogin,
@@ -97,6 +98,56 @@ test.describe("Review shows who owns an artifact and who published a version", (
       await fixture.page.getByRole("tab", {name: "Details"}).click();
       await expect(ownerName(fixture.page)).toHaveText("Local API token");
       await expect(fixture.page.locator(".as-inspector-stack")).not.toContainText("local-api-token");
+    } finally {
+      await stopBrowserFixture(fixture);
+    }
+  });
+
+  test("ART-117-B ART-117-F: Activity names who published, restored, and changed access, and never shows a raw id in the list", async ({browser}) => {
+    const fixture = await startBrowserFixture(browser);
+    const {installation, page, server} = fixture;
+    try {
+      const client = await RestrictedAccessClient.start(server, installation);
+      const ben = await client.member("Ben Okafor", "ben@example.test");
+      const service = await client.issueKey(null, "Nightly report");
+      const first = await publish(server, installation, ben.token, "Release notes");
+      const second = await publishVersion(server, {...installation, apiToken: service.token}, {
+        artifactId: first.artifact.id,
+        content: "<!doctype html><h1>Rebuilt</h1>",
+        expectedCurrentVersionId: first.version.id,
+        idempotencyKey: `attribution-activity-${crypto.randomUUID()}`,
+      });
+      expect(second.response.status).toBe(201);
+      const target = `/api/v1/artifacts/${first.artifact.id}`;
+      const scope = `projectId=${first.artifact.projectId}`;
+      expect((await client.api(ben, "POST", `${target}/restore?${scope}`, {
+        expectedCurrentVersionId: second.body.version.id, versionId: first.version.id,
+      })).status).toBe(200);
+      const restored = await (await client.api(ben, "GET", `${target}?${scope}`)).text();
+      const current = z.object({artifact: z.object({currentVersionId: z.string()})}).parse(JSON.parse(restored));
+      expect((await client.api(service, "PATCH", `${target}/access?${scope}`, {
+        accessSetting: "public_link", expectedCurrentVersionId: current.artifact.currentVersionId,
+      })).status).toBe(200);
+
+      await localLogin(fixture);
+      await openReview(page, server, first);
+      await page.getByRole("tab", {name: "History"}).click();
+      await page.getByRole("button", {name: "Activity"}).click();
+      const events = page.locator(".as-activity-list > li");
+      await expect(events).toHaveCount(4);
+      await expect(events.locator("summary .as-activity-byline > span"))
+        .toHaveText(["Service key · Nightly report", "Ben Okafor", "Service key · Nightly report", "Ben Okafor"]);
+      await expect(events.last().getByText("Ben Okafor", {exact: true})).toHaveAttribute("title", "ben@example.test");
+      await expect(page.locator(".as-activity-list")).not.toContainText("…");
+
+      // The same history after Ben leaves: a label, no name and no email.
+      expect((await client.api(client.administrator, "POST", `/api/v1/members/${ben.memberId ?? ""}/deactivate`)).status)
+        .toBe(200);
+      await page.reload();
+      await page.getByRole("tab", {name: "History"}).click();
+      await page.getByRole("button", {name: "Activity"}).click();
+      await expect(events.last().locator("summary .as-activity-byline > span")).toHaveText("Former member");
+      await expect(page.locator(".as-activity-list")).not.toContainText("Ben Okafor");
     } finally {
       await stopBrowserFixture(fixture);
     }

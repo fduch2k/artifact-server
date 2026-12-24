@@ -88,8 +88,8 @@ flight.
 
 ## Not part of this decision
 
-- Removing an agent from the send-control menu in the comments panel. Settings
-  is the one place the whole list is shown with owners.
+- Removing an agent from the send-control menu in the comments panel. Added
+  later by [0150](0150-review-controls-that-work.md).
 - Canceling an agent's active dispatches as part of removing it. A person
   cancels the send in Review first; the refusal says so.
 - Hiding agents per reader without removing them.

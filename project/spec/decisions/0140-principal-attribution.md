@@ -62,6 +62,8 @@ Owner and publisher ids are resolved by the server on read, through
 - `GET /api/v1/artifacts` returns `owner` on each listed artifact;
 - `GET /api/v1/artifacts/:id/versions` and
   `GET /api/v1/artifacts/:id/versions/:versionId` return `publisher`;
+- `GET /api/v1/artifacts/:id/actions` returns `actor`, and `authorizer` when
+  somebody else issued the credential, on each action (ART-117);
 - the MCP tools `artifact_get` and `artifact_version_list` return
   `ownerDisplayName` and `publisherDisplayName` labels.
 
