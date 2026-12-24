@@ -16,6 +16,7 @@ import {
 import type {DispatchFeedback} from "@/components/dispatch/dispatch-toast";
 import type {AgentDestination} from "@/components/dispatch/use-agent-destination";
 import {PresenceGlyph, presenceRing} from "@/components/dispatch/presence-avatar";
+import {RemoveAgentDialog} from "@/components/dispatch/remove-agent-dialog";
 import {Button} from "@/components/ui/button";
 import {
   Dialog,
@@ -102,6 +103,7 @@ export function SendToAgentControl({
   buttonVariant = "outline",
   feedback,
   label,
+  mayRemove,
   onRefresh,
   oneAgentLabel,
   openCount,
@@ -117,6 +119,8 @@ export function SendToAgentControl({
   readonly feedback: DispatchFeedback;
   /** Label used before the first destination is chosen. */
   readonly label: string;
+  /** Whether the reader may forget this agent: their own, or any for an administrator. */
+  readonly mayRemove: (agent: AgentPresence) => boolean;
   readonly onRefresh: () => Promise<void>;
   /** Exact number of open, undispatched annotations represented. */
   readonly openCount: number;
@@ -128,6 +132,7 @@ export function SendToAgentControl({
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
+  const [removing, setRemoving] = useState<AgentPresence | null>(null);
   const [loading, setLoading] = useState(false);
   const [pending, setPending] = useState(false);
   const [quickPending, setQuickPending] = useState(false);
@@ -297,6 +302,22 @@ export function SendToAgentControl({
   };
 
   const menuAgents = sendable.filter((agent) => agent.id !== mainAgent?.id);
+  const removeButton = (agent: AgentPresence): React.ReactNode => mayRemove(agent) ? (
+    <Button
+      aria-label={destination.ambiguous(agent)
+        ? `Remove ${agent.displayName} · ${destination.directory(agent)}`
+        : `Remove ${agent.displayName}`}
+      onClick={() => {
+        setMenuOpen(false);
+        setRemoving(agent);
+      }}
+      size="xs"
+      type="button"
+      variant="ghost"
+    >
+      Remove
+    </Button>
+  ) : null;
   const caretDisabled = noAgents || nothingToSend || busy;
   const folder = mainAgent !== null && destination.ambiguous(mainAgent)
     ? destination.directory(mainAgent) : null;
@@ -345,39 +366,53 @@ export function SendToAgentControl({
             <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.8} />
           </PopoverTrigger>
           <PopoverContent align="end" aria-label="Send options" className="as-agent-options gap-2 p-2">
+            {mainAgent === null || !mayRemove(mainAgent) ? null : (
+              <div className="flex items-center gap-3 border-b p-2">
+                <PresenceGlyph kind={mainAgent.kind} ring={presenceRing(mainAgent)} />
+                <span className="min-w-0 flex-1">
+                  <strong className="block text-sm"><bdi>{mainAgent.displayName}</bdi></strong>
+                  <span className="block text-xs text-muted-foreground" dir="auto">
+                    {destination.directory(mainAgent)}
+                  </span>
+                </span>
+                {removeButton(mainAgent)}
+              </div>
+            )}
             {menuAgents.length === 0 ? null : (
               <div className="grid gap-1">
                 {menuAgents.map((agent) => (
-                  <button
-                    className="flex items-center gap-3 p-2 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary"
-                    key={agent.id}
-                    onClick={() => {
-                      setMenuOpen(false);
-                      if (destination.ambiguous(agent)) {
-                        destination.choose(agent);
-                        window.requestAnimationFrame(() => primary.current?.focus());
-                      } else {
-                        void quickSend(agent);
-                      }
-                    }}
-                    type="button"
-                  >
-                    <PresenceGlyph kind={agent.kind} ring={presenceRing(agent)} />
-                    <span className="min-w-0 flex-1">
-                      <strong className="block text-sm"><bdi>{agent.displayName}</bdi></strong>
-                      <span className="block text-xs text-muted-foreground" dir="auto">
-                        {destination.directory(agent)}
-                      </span>
-                      {isWaitingMailbox(agent) ? (
-                        <span className="block text-xs text-muted-foreground">
-                          Mailbox — delivered on its next check
+                  <div className="flex items-center" key={agent.id}>
+                    <button
+                      className="flex min-w-0 flex-1 items-center gap-3 p-2 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        if (destination.ambiguous(agent)) {
+                          destination.choose(agent);
+                          window.requestAnimationFrame(() => primary.current?.focus());
+                        } else {
+                          void quickSend(agent);
+                        }
+                      }}
+                      type="button"
+                    >
+                      <PresenceGlyph kind={agent.kind} ring={presenceRing(agent)} />
+                      <span className="min-w-0 flex-1">
+                        <strong className="block text-sm"><bdi>{agent.displayName}</bdi></strong>
+                        <span className="block text-xs text-muted-foreground" dir="auto">
+                          {destination.directory(agent)}
                         </span>
-                      ) : null}
-                    </span>
-                    <span className="as-agent-options__verb">
-                      {destination.ambiguous(agent) ? "Choose" : "Send"}
-                    </span>
-                  </button>
+                        {isWaitingMailbox(agent) ? (
+                          <span className="block text-xs text-muted-foreground">
+                            Mailbox — delivered on its next check
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="as-agent-options__verb">
+                        {destination.ambiguous(agent) ? "Choose" : "Send"}
+                      </span>
+                    </button>
+                    {removeButton(agent)}
+                  </div>
                 ))}
               </div>
             )}
@@ -405,6 +440,12 @@ export function SendToAgentControl({
           {mainReason}
         </span>
       )}
+
+      <RemoveAgentDialog
+        agent={removing}
+        onClose={() => setRemoving(null)}
+        onRemoved={onRefresh}
+      />
 
       <Dialog onOpenChange={changeNoteOpen} open={noteOpen}>
         <DialogContent>

@@ -81,6 +81,7 @@ import type {ReviewSettings as SettingsScreen} from "./review-settings.tsx";
 import {ReviewSidePanel} from "./review-side-panel.tsx";
 import {FilesInspector, reviewDownload, ReviewDownloadControl} from "./review-files.tsx";
 import {DetailsInspector} from "./review-details.tsx";
+import {isDirectAdministrator} from "./artifact-ownership.ts";
 import {ActivityInspector, VersionsInspector, type VersionListItem} from "./review-history.tsx";
 import {ReviewShareControl} from "./review-share.tsx";
 import {AgentLogos} from "./review-share-agent.tsx";
@@ -1585,6 +1586,7 @@ function ArtifactReview({
                   <ReviewCommentsInspector
                     key={selectedVersionId}
                     draftRevision={draftRevision}
+                    administrator={isDirectAdministrator(session.principal)}
                     canComment={canComment}
                     canDeleteAny={canDeleteAnyComment}
                     canDispatch={canManageArtifacts}
@@ -1885,6 +1887,7 @@ function ArtifactReview({
                 <ReviewCommentsInspector
                   key={selectedVersionId}
                   draftRevision={draftRevision}
+                  administrator={isDirectAdministrator(session.principal)}
                   canComment={canComment}
                   canDeleteAny={canDeleteAnyComment}
                   canDispatch={canManageArtifacts}

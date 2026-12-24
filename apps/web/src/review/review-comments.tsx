@@ -71,10 +71,13 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
   readonly canComment: boolean;
   /** Changes when a failed comment left its text in the new-thread draft. */
   readonly draftRevision: number;
+  /** The reader may forget any agent, not only their own. */
+  readonly administrator: boolean;
   readonly principalId: string;
   readonly session: ReviewCommentSession;
   readonly versionId: string | null;
 }>(function ReviewCommentsInspector({
+  administrator,
   canDeleteAny,
   canDispatch,
   canComment,
@@ -113,6 +116,8 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
       : {artifactId: session.artifactId, projectId: session.projectId},
     [session.artifactId, session.projectId],
   );
+  const mayRemove = (agent: AgentPresence): boolean =>
+    administrator || agent.principalId === principalId;
   const loadAgents = useCallback(async (): Promise<void> => {
     const request = ++presenceRequest.current;
     try {
@@ -272,6 +277,7 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
                       destination={destination}
                       feedback={dispatchUndo.feedback}
                       label={`Send all open (${openThreads.length})…`}
+                      mayRemove={mayRemove}
                       onRefresh={reloadDispatchSurface}
                       openCount={openThreads.length}
                       projectId={session.projectId}
@@ -311,6 +317,7 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
             buttonVariant="default"
             feedback={dispatchUndo.feedback}
             label={`Send all open (${openThreads.length})…`}
+            mayRemove={mayRemove}
             onRefresh={reloadDispatchSurface}
             oneAgentLabel={(name) => `Send all open (${openThreads.length}) to ${name}`}
             openCount={openThreads.length}
@@ -421,6 +428,9 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
             const target = parsed.success && thread.path !== null ? parsed.data : null;
             const lost = view !== "sent" && thread.state === "open" && target !== null
               && session.activePath === thread.path && unanchored.has(thread.id);
+            // Only these have a marker to show; the rest can still open their file.
+            const marked = view !== "sent" && thread.state === "open" && target !== null
+              && !lost && !session.dispatchedThreadIds.has(thread.id);
             const number = numbering.get(thread.id);
             const updated = new Date(thread.updatedAt);
             return (
@@ -447,8 +457,7 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
                     {target === null ? null : (
                       <button
                         className="as-comment-quote"
-                        disabled={view === "sent" || thread.state !== "open" || lost
-                          || session.dispatchedThreadIds.has(thread.id)}
+                        disabled={!marked}
                         onClick={() => {
                           if (thread.path !== null && thread.path !== session.activePath) session.openPath(thread.path);
                           session.selectThread(thread.id);
@@ -552,6 +561,7 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
                             buttonVariant="outline"
                             feedback={dispatchUndo.feedback}
                             label="Send…"
+                            mayRemove={mayRemove}
                             onRefresh={reloadDispatchSurface}
                             oneAgentLabel={(name) => `Send to ${name}`}
                             openCount={1}
@@ -560,7 +570,7 @@ export const ReviewCommentsInspector = forwardRef<ReviewCommentsInspectorHandle,
                             resolveBundle={() => Promise.resolve(bundleOfThreads([thread]))}
                           />
                         ) : null}
-                        {thread.path === null || (target !== null && !lost && thread.state === "open") ? null : (
+                        {thread.path === null || marked ? null : (
                           <button
                             className="as-button"
                             onClick={() => {

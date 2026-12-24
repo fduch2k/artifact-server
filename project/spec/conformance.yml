@@ -3302,6 +3302,34 @@ requirements:
     depends_on: [CMT-014, CMT-022]
     evidence: []
 
+  - id: CMT-130
+    kind: behavior
+    behavior: The number on a comment marker and the marker's Comment N label keep a contrast of at least 4.5 to 1 in both Review themes, whatever canvas the page has.
+    owner: artifact-comments
+    source: {file: decisions/0150-review-controls-that-work.md, anchor: decision}
+    acceptance:
+      behavior: {id: CMT-130-B, description: "Open an HTML page and a Markdown page with one anchored comment, hover its marker, and measure the painted label and number against their fills in the dark and in the light theme."}
+      failure: {id: CMT-130-F, description: "A switch of the theme while the marker is on the page leaves neither the label nor the number below 4.5 to 1."}
+    deployments: *all
+    status: implementing
+    proof_gap: CMT-130-B and CMT-130-F measure painted colors in headless Chromium against the production Review build. Firefox, WebKit, and deployment-specific evidence are not recorded.
+    depends_on: [CMT-015]
+    evidence: []
+
+  - id: CMT-131
+    kind: behavior
+    behavior: A comment card offers to point at the page only while its thread has a marker there; a sent, resolved, or lost thread offers Open file instead.
+    owner: artifact-comments
+    source: {file: decisions/0150-review-controls-that-work.md, anchor: decision}
+    acceptance:
+      behavior: {id: CMT-131-B, description: "With one open, one sent, and one resolved anchored thread under All, the open thread's quote selects its marker on the page and offers no Open file."}
+      failure: {id: CMT-131-F, description: "The quotes of the sent and the resolved thread are disabled and both cards offer Open file."}
+    deployments: *all
+    status: implementing
+    proof_gap: CMT-131-B and CMT-131-F drive the production Review build over a real local server in headless Chromium. Firefox, WebKit, and deployment-specific evidence are not recorded.
+    depends_on: [CMT-125, DSP-008]
+    evidence: []
+
   - id: CMT-023
     kind: behavior
     behavior: HTML Review previews render the pages an artifact embeds from its own version, while every embedded page stays inside the opaque-origin sandbox and other origins stay blocked.
@@ -3738,6 +3766,20 @@ requirements:
     status: implementing
     proof_gap: DSP-118-B and DSP-118-F run over HTTP against the local SQLite server; the Review refusal runs in the DSP-117-B Chromium test. Postgres claimed-refusal and terminal-removal cases are in the external-storage runtime suite, not run here (no Docker). D1 checks the delivered refusal and an idle removal in the Worker dispatch runtime test, not the canceled and failed paths.
     depends_on: [DSP-007, DSP-008, DSP-009, DSP-117]
+    evidence: []
+
+  - id: DSP-119
+    kind: behavior
+    behavior: The send control's menu offers to remove each agent the reader may forget, with the confirmation and the refusals of Settings, Agents.
+    owner: agent-dispatch
+    source: {file: decisions/0150-review-controls-that-work.md, anchor: decision}
+    acceptance:
+      behavior: {id: DSP-119-B, description: "An administrator removes an idle agent from the send menu after confirming, and the menu no longer lists it."}
+      failure: {id: DSP-119-F, description: "Removing an agent that holds a send shows the server's reason and keeps the agent; a member who owns none of the listed agents sees them without a Remove control."}
+    deployments: *all
+    status: implementing
+    proof_gap: DSP-119-B and DSP-119-F drive the production Review build over a real local server in headless Chromium. Firefox, WebKit, and deployment-specific evidence are not recorded.
+    depends_on: [DSP-117, DSP-118]
     evidence: []
 
   - id: BRP-001

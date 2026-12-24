@@ -3,17 +3,10 @@ import {useEffect, useState} from "react";
 import {api, type AgentPresence} from "@/api/client";
 import {agentLocationLine, isMailboxAgent} from "@/components/dispatch/agent-destination";
 import {PresenceGlyph, presenceRing} from "@/components/dispatch/presence-avatar";
+import {RemoveAgentDialog} from "@/components/dispatch/remove-agent-dialog";
 import {ErrorPanel, PageHeader, StatePanel, StatusBadge} from "@/components/product";
 import {Button} from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {errorMessage, formatRelativeTime} from "@/lib/presentation";
+import {formatRelativeTime} from "@/lib/presentation";
 
 /**
  * The installation's registered agents, and removal of the ones the signed-in
@@ -30,8 +23,6 @@ export function AgentsScreen({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<Error | null>(null);
   const [removing, setRemoving] = useState<AgentPresence | null>(null);
-  const [pending, setPending] = useState(false);
-  const [removeError, setRemoveError] = useState<Error | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   const load = async (): Promise<void> => {
@@ -50,25 +41,6 @@ export function AgentsScreen({
   useEffect(() => {
     void load();
   }, []);
-
-  const changeRemoving = (agent: AgentPresence | null): void => {
-    setRemoving(agent);
-    setRemoveError(null);
-  };
-
-  const forget = async (agent: AgentPresence): Promise<void> => {
-    setPending(true);
-    setRemoveError(null);
-    try {
-      await api.forgetAgent(agent.id);
-      changeRemoving(null);
-      await load();
-    } catch (caught) {
-      setRemoveError(caught instanceof Error ? caught : new Error("Removing the agent failed."));
-    } finally {
-      setPending(false);
-    }
-  };
 
   const removable = (agent: AgentPresence): boolean =>
     administrator || agent.principalId === principalId;
@@ -129,7 +101,7 @@ export function AgentsScreen({
                       <div className="flex gap-2 sm:justify-end">
                         <Button
                           aria-label={`Remove ${agent.displayName}`}
-                          onClick={() => changeRemoving(agent)}
+                          onClick={() => setRemoving(agent)}
                           size="xs"
                           type="button"
                           variant="ghost"
@@ -144,40 +116,11 @@ export function AgentsScreen({
             </div>
           )}
 
-      <Dialog
-        onOpenChange={(open) => {
-          if (!open) changeRemoving(null);
-        }}
-        open={removing !== null}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Remove agent</DialogTitle>
-            <DialogDescription>
-              {removing === null
-                ? null
-                : `${removing.displayName} leaves every send picker now. Sends it already finished keep their history. If it connects again, it comes back as a new agent.`}
-            </DialogDescription>
-          </DialogHeader>
-          {removeError === null ? null : (
-            <p className="text-sm leading-6 text-destructive" role="alert">
-              {errorMessage(removeError)}
-            </p>
-          )}
-          <DialogFooter>
-            <Button
-              disabled={pending || removing === null}
-              onClick={() => {
-                if (removing !== null) void forget(removing);
-              }}
-              type="button"
-              variant="destructive"
-            >
-              {pending ? "Removing…" : "Remove agent"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <RemoveAgentDialog
+        agent={removing}
+        onClose={() => setRemoving(null)}
+        onRemoved={load}
+      />
     </div>
   );
 }

@@ -327,11 +327,10 @@ function reviewThemeTokens() {
   const style = getComputedStyle(document.documentElement);
   const value = (name: string): string => style.getPropertyValue(name).trim();
   return {
-    "--accent": value("--as-surface-raised"),
-    "--accent-foreground": value("--as-text"),
-    // The viewer paints its Comment control in this token, which falls back to
-    // --accent. Here --accent is a raised surface, the same color as the
-    // selection toolbar, so the Comment icon would vanish against it.
+    // The viewer paints comment markers, their labels, and pinned outlines on
+    // the page in these two tokens and writes on them in white (CMT-130).
+    "--accent": value("--as-marker"),
+    "--accent-foreground": "#fff",
     "--annotation-comment": value("--as-iris"),
     "--background": value("--as-surface"),
     "--border": value("--as-border"),
@@ -340,7 +339,7 @@ function reviewThemeTokens() {
     "--code-bg": value("--as-canvas"),
     "--destructive": value("--as-love"),
     "--destructive-foreground": value("--as-canvas"),
-    "--focus-highlight": value("--as-iris-soft"),
+    "--focus-highlight": value("--as-marker"),
     "--font-mono": '"Atkinson Hyperlegible Mono", ui-monospace, monospace',
     "--font-sans": '"Atkinson Hyperlegible Next", ui-sans-serif, sans-serif',
     "--foreground": value("--as-text"),
