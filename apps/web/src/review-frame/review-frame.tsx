@@ -8,6 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { withBaseHref } from "./base-href.ts";
 import {
   hostMessageSchema,
+  isOpenableUrl,
   reviewAnchorFrom,
   reviewProtocolVersion,
   type FrameMessage,
@@ -21,9 +22,13 @@ interface ReviewSession {
   readonly annotations: Annotation[];
   readonly entryPath: string;
   readonly html: string;
+  readonly linkRelay: boolean;
   readonly readOnly: boolean;
   readonly supportsAnnotateMode: boolean;
 }
+
+/** `@plannotator/ui` cuts a reported link address at this many characters. */
+const viewerLinkLimit = 2_048;
 
 /** Project one host thread into the record the viewer paints and numbers. */
 function toAnnotation(review: ReviewAnnotation): Annotation {
@@ -52,6 +57,7 @@ function sessionFrom(init: ReviewInit): ReviewSession {
     annotations: init.annotations.map(toAnnotation),
     entryPath: init.entryPath,
     html: withBaseHref(init.html, init.baseHref),
+    linkRelay: init.linkRelay ?? false,
     readOnly: init.readOnly,
     supportsAnnotateMode: init.annotateModeActive !== undefined,
   };
@@ -146,6 +152,14 @@ export function ReviewFrame(): React.ReactNode {
     };
   }, [send]);
 
+  // Only a generated Markdown document has links Review acts on; in any other
+  // document the viewer's report goes nowhere. A longer address reaches us cut
+  // short, so it stays inert rather than opening the wrong page.
+  const handleOpenLink = useCallback((href: string): void => {
+    if (href.length >= viewerLinkLimit || !isOpenableUrl(href)) return;
+    send({href, type: "as-review-open-link", v: reviewProtocolVersion});
+  }, [send]);
+
   // The viewer paints marks for its initial prop set when the bridge reports
   // ready; every later arrival or removal is reconciled by id so a replaced
   // optimistic annotation leaves no orphan marker behind.
@@ -227,6 +241,7 @@ export function ReviewFrame(): React.ReactNode {
             ? () => requestAnnotateMode(!session.annotateModeActive)
             : undefined}
           onSelectAnnotation={handleSelect}
+          onOpenLink={session.linkRelay ? handleOpenLink : undefined}
           onUnanchoredChange={handleUnanchored}
           rawHtml={session.html}
           readOnly={session.readOnly}

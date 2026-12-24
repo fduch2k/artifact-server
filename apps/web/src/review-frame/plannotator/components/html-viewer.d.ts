@@ -75,6 +75,12 @@ export interface HtmlViewerProps {
   readOnly?: boolean | undefined;
   onUnanchoredChange?: ((ids: string[]) => void) | undefined;
   title?: string | undefined;
+  /**
+   * A person's plain click on a non-fragment link, as its raw `href`. The
+   * bridge cancels the navigation itself and reports the click over a private
+   * port that page script cannot reach; the value is cut at 2048 characters.
+   */
+  onOpenLink?: ((href: string) => void) | undefined;
   /** The srcdoc frame's whole `sandbox` value (0.67 default adds `allow-modals`). */
   sandbox?: string | undefined;
 }

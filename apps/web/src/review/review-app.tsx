@@ -97,6 +97,7 @@ const inspectorMinimumWidth = 240;
 const inspectorMaximumWidth = 480;
 const inspectorGapPixels = 12;
 const catalogRefreshConfirmationMilliseconds = 1_600;
+const markdownSourceAnnotationLabel = "Comments are paused while Source is shown. Switch to Preview to comment.";
 
 function reviewShortcutBlocked(event: KeyboardEvent): boolean {
   if (
@@ -574,6 +575,8 @@ function ArtifactReview({
   const [focusControlsCollapsed, setFocusControlsCollapsed] = useState(false);
   const [focusControlsHoverArmed, setFocusControlsHoverArmed] = useState(true);
   const [focusControlsInstant, setFocusControlsInstant] = useState(false);
+  // Markdown Preview or Source; kept while moving between versions and files.
+  const [markdownSourceView, setMarkdownSourceView] = useState(false);
   const [htmlAnnotateModeActive, setHtmlAnnotateModeActive] = useState(true);
   const [homeOpen, setHomeOpen] = useState(false);
   const focusCommentsButtonRef = useRef<HTMLButtonElement>(null);
@@ -989,6 +992,8 @@ function ArtifactReview({
     && session.principal.membershipRole === "administrator"
   ) || session.principal.capabilities.includes("artifact:manage:any");
   const previewKind = reviewPreviewKind(selectedVersion, selectedPath);
+  // Markdown Source shows the original text, which has no annotation surface.
+  const annotationPaused = previewKind === "markdown" && markdownSourceView;
   const download = reviewDownload(
     projectId,
     selectedArtifactId,
@@ -1653,13 +1658,16 @@ function ArtifactReview({
                   inert={focusControlsCollapsed}
                   role="toolbar"
                 >
-                  {previewKind === "html" && canComment ? (
+                  {(previewKind === "html" || previewKind === "markdown") && canComment ? (
                     <button
-                      aria-pressed={htmlAnnotateModeActive}
+                      aria-pressed={htmlAnnotateModeActive && !annotationPaused}
                       className="as-button as-focus-controls__button"
-                      data-active={htmlAnnotateModeActive}
+                      data-active={htmlAnnotateModeActive && !annotationPaused}
+                      disabled={annotationPaused}
                       onClick={() => setHtmlAnnotateModeActive((active) => !active)}
-                      title={htmlAnnotateModeActive
+                      title={annotationPaused
+                        ? markdownSourceAnnotationLabel
+                        : htmlAnnotateModeActive
                         ? "Annotate mode: click an element or select text to comment. Press Escape to interact."
                         : "Interact mode: links and controls work normally. Select text or turn annotation mode back on to comment."}
                       type="button"
@@ -1782,10 +1790,13 @@ function ArtifactReview({
               <h1>{details?.artifact.name ?? selectedItem?.artifact.name ?? "Artifact Server"}</h1>
             </div>
             <div className="as-preview-header__actions">
-              {previewKind === "html" && canComment ? (
+              {(previewKind === "html" || previewKind === "markdown") && canComment ? (
                 <IconButton
-                  active={htmlAnnotateModeActive}
-                  label={htmlAnnotateModeActive
+                  active={htmlAnnotateModeActive && !annotationPaused}
+                  disabled={annotationPaused}
+                  label={annotationPaused
+                    ? markdownSourceAnnotationLabel
+                    : htmlAnnotateModeActive
                     ? "Annotate mode: click an element or select text to comment. Press Escape to interact."
                     : "Interact mode: links and controls work normally. Select text or turn annotation mode back on to comment."}
                   onClick={() => setHtmlAnnotateModeActive((active) => !active)}
@@ -1865,6 +1876,9 @@ function ArtifactReview({
                 artifactName={details?.artifact.name ?? selectedItem?.artifact.name ?? "Artifact"}
                 isLight={theme === "dawn"}
                 onOpenRawArtifact={() => void openRawArtifact()}
+                markdownSourceView={markdownSourceView}
+                onMarkdownSourceViewChange={setMarkdownSourceView}
+                onSelectPath={selectManifestPath}
                 onAnnotateModeChange={setHtmlAnnotateModeActive}
                 onSelectAnnotation={(threadId) => {
                   comments.selectThread(threadId);
@@ -2849,7 +2863,7 @@ function reviewHref(location: ReviewLocation): string {
 function reviewPreviewKind(
   version: ArtifactVersion | null,
   selectedPath: string | null,
-): "html" | "media" | "other" {
+): "html" | "markdown" | "media" | "other" {
   if (version === null) return "other";
   const path = selectedPath ?? version.manifest.entryPath;
   const mediaType = version.manifest.entries
@@ -2858,6 +2872,7 @@ function reviewPreviewKind(
     ?.trim()
     .toLowerCase();
   if (mediaType === "text/html") return "html";
+  if (mediaType === "text/markdown") return "markdown";
   if (mediaType?.startsWith("image/") || mediaType?.startsWith("video/")) {
     return "media";
   }
