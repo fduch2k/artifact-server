@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { bundledLinkPath, resolveMarkdownLink, resolveMarkdownReference, type MarkdownReferenceScope } from "../../apps/web/src/review/markdown-references.js";
+import { versionLinkPath } from "../../apps/web/src/review/followed-links.js";
+import { resolveMarkdownLink, resolveMarkdownReference, type MarkdownReferenceScope } from "../../apps/web/src/review/markdown-references.js";
 
 const options: MarkdownReferenceScope = {
   baseHref: "https://preview.example.test/lease/exact-version/",
@@ -48,12 +49,15 @@ describe("MDV-003 exact-version Markdown resources", () => {
   });
 
   it("reads a followed link back into a file of this version, or as leaving it", () => {
-    const pathOf = (href: string) => bundledLinkPath(href, options.baseHref, options.manifestPaths);
+    const pathOf = (href: string) => versionLinkPath(href, {
+      entryPath: options.entryPath, manifestPaths: options.manifestPaths, versionBase: options.baseHref,
+    });
     expect(pathOf("https://preview.example.test/lease/exact-version/docs/next.md#details")).toEqual({path: "docs/next.md"});
     expect(pathOf("https://preview.example.test/lease/exact-version/assets/space%20name.png")).toEqual({path: "assets/space name.png"});
     expect(pathOf("https://preview.example.test/lease/exact-version/missing.md")).toEqual({path: null});
     expect(pathOf("https://preview.example.test/lease/exact-version/%zz")).toEqual({path: null});
-    expect(pathOf("https://preview.example.test/lease/another-version/docs/next.md")).toBeNull();
+    expect(pathOf("https://preview.example.test/lease/another-version/docs/next.md")).toEqual({path: null});
+    expect(pathOf("https://preview.example.test/lease/exact-version/")).toEqual({path: options.entryPath});
     expect(pathOf("https://example.test/docs/next.md")).toBeNull();
     expect(pathOf("mailto:review@example.test")).toBeNull();
   });

@@ -89,7 +89,6 @@ export async function versionLeaseBase(
  */
 export function ReviewDocumentFrame({
   bindings,
-  linkRelay = false,
   onOpenLink,
   previewDocument,
   stalledActions,
@@ -97,8 +96,7 @@ export function ReviewDocumentFrame({
   title,
 }: {
   readonly bindings: ReviewFrameBindings;
-  readonly linkRelay?: boolean;
-  readonly onOpenLink?: (href: string) => void;
+  readonly onOpenLink: (href: string) => void;
   readonly previewDocument: PreviewDocument | null;
   readonly stalledActions?: PreviewActions;
   readonly suspended?: boolean;
@@ -158,7 +156,7 @@ export function ReviewDocumentFrame({
         return;
       }
       if (message.type === "as-review-open-link") {
-        if (linkRelay && !suspended) onOpenLink?.(message.href);
+        if (!suspended) onOpenLink(message.href);
         return;
       }
       if (readOnly || suspended || entryPath === null || !initialisedRef.current) return;
@@ -182,7 +180,6 @@ export function ReviewDocumentFrame({
   }, [
     annotations,
     entryPath,
-    linkRelay,
     onAnnotateModeChange,
     onOpenLink,
     onSelectAnnotation,
@@ -203,8 +200,7 @@ export function ReviewDocumentFrame({
       entryPath: previewDocument.entryPath,
       html: previewDocument.html,
       isLight,
-      linkRelay,
-      readOnly,
+        readOnly,
       themeTokens: reviewThemeTokens(),
       type: "as-review-init",
       v: reviewProtocolVersion,
@@ -213,7 +209,7 @@ export function ReviewDocumentFrame({
       postToFrame({threadId: selectedThreadId, type: "as-review-focus", v: reviewProtocolVersion});
     }
     setInitialised(true);
-  }, [active, annotations, frameReady, isLight, linkRelay, postToFrame, previewDocument, readOnly, selectedThreadId]);
+  }, [active, annotations, frameReady, isLight, postToFrame, previewDocument, readOnly, selectedThreadId]);
 
   // The clock starts when the frame receives the document, so time spent
   // reading the entry file or waiting for the frame is not charged to it.

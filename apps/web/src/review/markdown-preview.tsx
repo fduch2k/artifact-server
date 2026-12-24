@@ -10,9 +10,8 @@ import {
 
 import { api, type ArtifactVersion } from "@/api/client";
 import {formatBytes} from "@/lib/presentation";
-import { isOpenableUrl } from "@/review-frame/protocol";
 
-import { bundledLinkPath } from "./markdown-references.ts";
+import { followLink } from "./followed-links.ts";
 import {
   PreviewState,
   ReviewDocumentFrame,
@@ -137,17 +136,16 @@ export function MarkdownPreview({
     return () => controller.abort();
   }, [artifactId, attempt, entry.path, oversized, projectId, version.version.id]);
 
+  const versionEntryPath = version.manifest.entryPath;
   const linkBase = render.status === "ready" ? render.linkBase : null;
   const openLink = useCallback((href: string): void => {
-    if (linkBase === null || !isOpenableUrl(href)) return;
-    const link = bundledLinkPath(href, linkBase, manifestPathsRef.current);
-    if (link === null) {
-      window.open(href, "_blank", "noopener,noreferrer");
-      return;
-    }
-    // An address under the version's own base that names no file opens nothing.
-    if (link.path !== null) onSelectPath(link.path);
-  }, [linkBase, onSelectPath]);
+    if (linkBase === null) return;
+    followLink(href, {
+      entryPath: versionEntryPath,
+      manifestPaths: manifestPathsRef.current,
+      versionBase: linkBase,
+    }, onSelectPath);
+  }, [linkBase, onSelectPath, versionEntryPath]);
 
   // The review frame loads while the document renders, and is revealed once
   // initialised; the loading state sits over it until then.
@@ -165,7 +163,6 @@ export function MarkdownPreview({
     <>
       <ReviewDocumentFrame
         bindings={bindings}
-        linkRelay
         onOpenLink={openLink}
         previewDocument={render.status === "ready" ? render.previewDocument : null}
         suspended={sourceView}

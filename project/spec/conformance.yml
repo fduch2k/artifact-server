@@ -3274,6 +3274,20 @@ requirements:
     depends_on: [CMT-001, AUTH-134, AUTH-139]
     evidence: []
 
+  - id: CMT-129
+    kind: behavior
+    behavior: In an HTML preview in Review a person's click on a link opens another site or artifact in a new tab without an opener or referrer, and another file of the same version in place; the page's own handlers keep the links they cancel, and page scripts can open nothing without a click while the sandbox stays scripts-only.
+    owner: artifact-comments
+    source: {file: decisions/0149-links-in-html-previews.md, anchor: decision}
+    acceptance:
+      behavior: {id: CMT-129-B, description: "In Annotate and in Interact mode follow a link to another site, one that asks for a new tab, one whose click the page stops from bubbling, and one to another artifact, each in a new tab with no opener and no referrer; follow a relative link to a second page and back in the same preview and use Back; a route link and a menu link the page cancels stay with the page."}
+      failure: {id: CMT-129-F, description: "Synthetic clicks, a direct call to the link guard, forged messages, and window.open from page scripts open nothing; missing files, file: and data: links leave the preview and the address alone; a Ctrl- or Cmd-click in Annotate mode still opens the comment composer; the sandbox attribute stays allow-scripts."}
+    deployments: *all
+    status: implementing
+    proof_gap: CMT-129-B and CMT-129-F drive the production Review build over a real local server in headless Chromium. Firefox, WebKit, and deployment-specific evidence are not recorded.
+    depends_on: [CMT-014, CMT-022]
+    evidence: []
+
   - id: CMT-023
     kind: behavior
     behavior: HTML Review previews render the pages an artifact embeds from its own version, while every embedded page stays inside the opaque-origin sandbox and other origins stay blocked.

@@ -1,7 +1,7 @@
 import DOMPurify from "dompurify";
 import {Marked, Renderer, type Token, type Tokens} from "marked";
 
-import {installFragmentLinks} from "@/review-frame/fragment-links";
+import {installPageLinks} from "@/review-frame/page-links";
 
 import {openDiagramSandbox, type DiagramSandbox} from "./diagram-sandbox-client.ts";
 import {diagramBudgetErrorName, diagramTextLimit} from "./diagram-sandbox-protocol.ts";
@@ -230,7 +230,7 @@ export async function renderMarkdownDocument(source: string, options: MarkdownRe
 <meta name="plannotator-theme" content="host">
 <title>Markdown document</title>
 <style>${markdownDocumentStyle()}</style>
-<script>(${installFragmentLinks.toString()})();</script>
+<script>(${installPageLinks.toString()})();</script>
 </head>
 <body><main class="markdown-body">${body}</main></body>
 </html>`;

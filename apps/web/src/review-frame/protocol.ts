@@ -70,8 +70,6 @@ export const hostMessageSchema = z.discriminatedUnion("type", [
     entryPath: z.string(),
     html: z.string(),
     isLight: z.boolean(),
-    /** A generated Markdown document whose link clicks the frame relays. */
-    linkRelay: z.boolean().optional(),
     readOnly: z.boolean(),
     themeTokens: themeTokensSchema,
     type: z.literal("as-review-init"),
