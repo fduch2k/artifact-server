@@ -3066,7 +3066,7 @@ describe.sequential("external-storage Postgres and S3 runtime", () => {
         artifactId,
         authorizedByPrincipalId: null,
         createdAt: at(0),
-        expectedAccessSetting: "account_required",
+        expectedAccessSetting: "public_link",
         expectedCurrentVersionId: versionId,
         idempotencyKey: `dispatch-reach-restrict-${randomUUID()}`,
         inputDigest: "dispatch-reach-restrict",
