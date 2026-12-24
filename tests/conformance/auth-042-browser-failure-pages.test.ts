@@ -4,6 +4,7 @@ import {z} from "zod";
 
 import {browserLoginKinds, privateTeamBrowserAccess} from "../../src/core/browser-access.js";
 import {createOidcIdentityProvider} from "../../src/identity/oidc-identity-provider.js";
+import {MutableClock} from "../support/agent-dispatch.js";
 import {publishNew, type PublishResponse} from "../support/publishing.js";
 import {
   createTestInstallation,
@@ -23,6 +24,7 @@ import {
 
 const administratorEmail = "administrator@example.test";
 const clientSecret = "browser-failure-pages-test-client-secret";
+const hourMilliseconds = 60 * 60 * 1_000;
 const weekMilliseconds = 7 * 24 * 60 * 60 * 1_000;
 const publisherCapabilities = [
   "artifact:create",
@@ -228,10 +230,52 @@ describe("a person's browser gets a page for refused admission and links it cann
     expect(new URL(requiredLocation(stillSignedOut), server.baseUrl).pathname).toBe("/auth/login");
   });
 
-  async function startPrivateTeamServer(): Promise<RunningTestServer> {
+  test("AUTH-042: a session due for renewal does not tell a restricted artifact from a missing one", async () => {
+    const hidden = await publish("Hidden plan", "restricted");
+    await server.stop();
+    const clock = new MutableClock(new Date().toISOString());
+    server = await startPrivateTeamServer({clock, slidingSessionPolicy: {idleLifetimeDays: 7}});
+
+    // Each request carries its own session, so each is the first use past the
+    // renewal step. Only the sessions' own values may differ between answers.
+    const answerDueForRenewal = async (
+      requestPath: string,
+      headers: Readonly<Record<string, string>>,
+    ) => {
+      const session = await signIn("ben@example.test", "ben-subject");
+      clock.advance(2 * hourMilliseconds);
+      const answer = await pageAnswer(await fetchVersion(server, `${server.baseUrl}${requestPath}`, "GET", {
+        ...headers,
+        Cookie: session.header,
+      }));
+      return {
+        ...answer,
+        headers: answer.headers
+          .filter(([name]) => name !== "x-request-id")
+          .map(([name, value]) => name === "set-cookie" ? [name, value.split("=", 1)[0]] : [name, value]),
+      };
+    };
+
+    const expectSameAnswer = async (headers: Readonly<Record<string, string>>) => {
+      const restricted = await answerDueForRenewal(`/artifacts/${hidden.artifact.id}`, headers);
+      const missing = await answerDueForRenewal(`/artifacts/${lookalike(hidden.artifact.id)}`, headers);
+      expect(restricted.status).toBe(404);
+      expect(restricted.headers.filter(([name]) => name === "set-cookie"))
+        .toEqual([["set-cookie", "artifact_session"], ["set-cookie", "artifact_csrf"]]);
+      expect(missing).toEqual(restricted);
+    };
+
+    await expectSameAnswer({...documentNavigation, "Sec-Fetch-Site": "none"});
+    await expectSameAnswer({Accept: "application/json"});
+  });
+
+  async function startPrivateTeamServer(
+    options: Pick<NonNullable<Parameters<typeof startTestServer>[1]>, "clock" | "slidingSessionPolicy"> = {},
+  ): Promise<RunningTestServer> {
     const port = await reserveLoopbackPort();
     const applicationOrigin = `http://127.0.0.1:${port}`;
     return startTestServer(installation, {
+      ...options,
       applicationOrigin,
       bootstrapAdministratorEmail: administratorEmail,
       browserAccess: privateTeamBrowserAccess(browserLoginKinds.oidc),
