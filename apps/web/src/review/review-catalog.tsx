@@ -38,7 +38,7 @@ export function CatalogBrowser({
   readonly catalog: ArtifactCatalog;
   readonly details: ArtifactDetails | null;
   readonly onSelect: (id: string, version: string) => void;
-  readonly onMoved: (moved: readonly Artifact[], projectId: string) => void;
+  readonly onMoved: (moved: readonly Artifact[]) => void;
   readonly onReveal: () => void;
   readonly projects: readonly Project[];
   readonly selectedArtifactId: string | null;
@@ -185,9 +185,9 @@ export function CatalogBrowser({
               artifacts={pickedArtifacts.slice(0, moveLimit)}
               className="as-button as-button--secondary"
               label="Move…"
-              onMoved={(moved, projectId) => {
+              onMoved={(moved) => {
                 setPicked(null);
-                onMoved(moved, projectId);
+                onMoved(moved);
               }}
               projects={projects}
             />
