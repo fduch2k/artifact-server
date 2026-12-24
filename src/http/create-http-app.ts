@@ -2662,6 +2662,8 @@ export function createHttpApp(
             Effect.map((current) => ({current, kind: "public" as const})),
             Effect.catchTag("ContentSessionRequired", (failure) =>
               Effect.succeed({failure, kind: "private" as const})),
+            Effect.catchTag("ArtifactNotFound", (failure) =>
+              Effect.succeed({failure, kind: "missing" as const})),
           )
         ),
       );
@@ -2677,6 +2679,9 @@ export function createHttpApp(
       // content bootstrap, and sends a signed-out person's browser to sign in
       // and back here. Programs keep the plain 401.
       const principal = await browserSessionPrincipal(context, dependencies);
+      // A missing artifact uses the session like a restricted one, so a renewed
+      // session's cookies do not tell the two apart.
+      if (resolved.kind === "missing") throw resolved.failure;
       if (principal === null) {
         if (!isDocumentNavigation(context.req.raw.headers)) throw resolved.failure;
         return redirectToBrowserSignIn(

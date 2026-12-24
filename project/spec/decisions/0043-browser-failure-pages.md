@@ -43,6 +43,8 @@ Every other request, including programs, embedded resources, frames, and
   in it differs between those causes. A malformed token answers 404 to a
   browser, not the 422 a program receives, because a person cannot act on the
   difference and it would separate one cause from the others.
+  The same holds for headers a sliding session adds: a missing artifact reads
+  and renews the session as a restricted one does, for browsers and programs.
 - **No session on refusal.** A refused sign-in sets no application session, as
   before. The page does not try to resume the link.
 - **Private pages.** Every page is `Cache-Control: private, no-store`,
