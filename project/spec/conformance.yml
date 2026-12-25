@@ -2750,6 +2750,20 @@ requirements:
     depends_on: [AUTH-134, MCP-017]
     evidence: []
 
+  - id: MCP-123
+    kind: behavior
+    behavior: MCP output schemas allow fields a later release adds, so a client that read them before an upgrade still accepts the answers it gets after one, while the server keeps checking its own results against the closed schemas.
+    owner: mcp
+    source: {file: artifact-server-product-spec.html, anchor: mcp}
+    acceptance:
+      behavior: {id: MCP-123-B, description: "No advertised output schema closes an object, and an official client that listed the tools accepts, in both protocol eras, an artifact_get result that carries an unknown field in the result and in its artifact."}
+      failure: {id: MCP-123-F, description: "The same client still refuses a result without a declared required field, and the server's own check still refuses a result with a field the schema does not declare."}
+    deployments: *all
+    status: implementing
+    proof_gap: MCP-123-B and MCP-123-F run against the local SQLite server with the official client, whose later-release answers are the server's own with fields added in transit. No Claude Code or Codex session was kept open across a real upgrade, and no deployment-specific evidence is recorded.
+    depends_on: [NDG-103]
+    evidence: []
+
   - id: SKL-001
     kind: behavior
     behavior: Artifact Server ships one portable artifact-server skill that routes routine artifact work and explicit server-operation work to separate internal references.
