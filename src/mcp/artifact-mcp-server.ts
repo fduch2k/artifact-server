@@ -109,6 +109,7 @@ import {
   type BundleItem,
   type RenderableBundle,
 } from "./dispatch-bundle-message.js";
+import {openOutputSchema} from "./open-output-schema.js";
 import {
   appendToolResultNudge,
   composeToolResultNudge,
@@ -439,6 +440,13 @@ export interface ArtifactMcpRequestIdentity {
   readonly principal: Principal;
 }
 
+/** The output schema as clients see it: later fields are allowed (ADR 0155). */
+function advertisedOutput(
+  schema: z.ZodObject | undefined,
+): {readonly outputSchema?: StandardSchemaWithJSON} {
+  return schema === undefined ? {} : {outputSchema: openOutputSchema(schema)};
+}
+
 /** Build one fresh Artifact Server MCP server for a stateless request or stdio connection. */
 export function createArtifactMcpServer(
   dependencies: ArtifactMcpServerDependencies,
@@ -482,15 +490,24 @@ export function createArtifactMcpServer(
     // invokes such a tool with a single context argument, which the
     // two-argument nudge wrapper below cannot forward. None exist today.
     if (nudgeFreeTools.has(name) || config.inputSchema === undefined) {
-      return server.registerTool(name, config, callback);
+      return server.registerTool(
+        name,
+        {...config, ...advertisedOutput(config.outputSchema)},
+        callback,
+      );
     }
-    // The SDK validates structuredContent against the advertised schema, and
-    // clients do too, so a nudged tool advertises the optional nudge field.
-    const nudgedConfig = {...config};
-    if (config.outputSchema !== undefined) {
-      nudgedConfig.outputSchema = withNudgeField(name, config.outputSchema);
-    }
-    const registered = server.registerTool(name, nudgedConfig, callback);
+    // The SDK validates structuredContent against the tool's schema, and
+    // clients do too, so a nudged tool declares the optional nudge field.
+    const registered = server.registerTool(
+      name,
+      {
+        ...config,
+        ...advertisedOutput(
+          config.outputSchema && withNudgeField(name, config.outputSchema),
+        ),
+      },
+      callback,
+    );
     const execute = registered.executor;
     registered.update({
       callback: async (toolArguments, context) => {
